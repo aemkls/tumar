@@ -6,3 +6,6 @@ __pycache__/
 mock_ledger.json
 wallets/
 .pytest_cache/
+keys/
+.DS_Store
+*.zip

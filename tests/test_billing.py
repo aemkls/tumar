@@ -1,9 +1,9 @@
 import pytest
 
-from zenith import billing, reports
-from zenith.db import connect
-from zenith.money import DEFAULT_FEE_ZAT
-from zenith.wallet import MockWallet
+from tumar import billing, reports
+from tumar.db import connect
+from tumar.money import DEFAULT_FEE_ZAT
+from tumar.wallet import MockWallet
 
 RATE = 150_000.0
 NOW = 1_800_000_000
@@ -79,14 +79,57 @@ def test_renewal_extends_from_paid_until(env):
     assert a["paid_until"] == NOW + 60 * DAY
 
 
-def test_expiry(env):
+def test_grace_then_expiry(env):
     conn, wallet, plan = env
     co = billing.subscribe(conn, plan, RATE, now=NOW)
     pay(wallet, co)
     billing.reconcile(conn, wallet, now=NOW)
     rep = billing.reconcile(conn, wallet, now=NOW + 31 * DAY)
+    assert rep.entered_grace == 1
+    a = billing.access(conn, co.token, NOW + 31 * DAY)
+    assert a["active"] and a["state"] == "grace" and a["renew_uri"].startswith("zcash:")
+    rep = billing.reconcile(conn, wallet, now=NOW + 34 * DAY)
     assert rep.expired_subscriptions == 1
-    assert not billing.access(conn, co.token, NOW + 31 * DAY)["active"]
+    assert not billing.access(conn, co.token, NOW + 34 * DAY)["active"]
+
+
+def test_dunning_creates_one_renewal_link(env):
+    conn, wallet, plan = env
+    co = billing.subscribe(conn, plan, RATE, now=NOW)
+    pay(wallet, co)
+    billing.reconcile(conn, wallet, now=NOW)
+    assert billing.reconcile(conn, wallet, now=NOW + 10 * DAY).renewal_invoices == 0
+    assert billing.reconcile(conn, wallet, now=NOW + 28 * DAY).renewal_invoices == 1
+    assert billing.reconcile(conn, wallet, now=NOW + 29 * DAY).renewal_invoices == 0
+    a = billing.access(conn, co.token, NOW + 28 * DAY)
+    assert a["renew_soon"] and a["renew_invoice"]
+    lst = billing.dunning_list(conn, NOW + 28 * DAY)
+    assert lst[0]["renewal_invoice"] == a["renew_invoice"]
+    # paying the renewal link extends from the old paid_until
+    inv = billing.invoice_by_code(conn, a["renew_invoice"])
+    wallet.simulate_payment(inv["amount_zat"], billing.memo_for(inv["code"]))
+    billing.reconcile(conn, wallet, now=NOW + 28 * DAY)
+    assert billing.access(conn, co.token, NOW + 28 * DAY)["paid_until"] == NOW + 60 * DAY
+
+
+def test_renew_returns_existing_open_invoice(env):
+    conn, wallet, plan = env
+    co = billing.subscribe(conn, plan, RATE, now=NOW)
+    again = billing.renew(conn, co.token, RATE, now=NOW + 5)
+    assert again.invoice_code == co.invoice_code
+
+
+def test_events_emitted(env):
+    from tumar import events
+    seen = []
+    events.on("*", lambda c, name, p: seen.append(name))
+    conn, wallet, plan = env
+    co = billing.subscribe(conn, plan, RATE, now=NOW)
+    pay(wallet, co)
+    billing.reconcile(conn, wallet, now=NOW)
+    rid = billing.request_refund(conn, co.token, "utest1" + "x" * 40, now=NOW + DAY)
+    billing.send_refund(conn, wallet, rid, now=NOW + DAY)
+    assert seen == ["subscription.created", "invoice.paid", "refund.requested", "refund.sent"]
 
 
 def test_prorated_refund_wipes_address(env):
@@ -119,3 +162,47 @@ def test_income_report(env):
     billing.reconcile(conn, wallet, now=NOW)
     inc = reports.income_by_month(conn)
     assert round(inc.iloc[0]["income_kzt"]) == 3000
+
+
+def test_refund_covers_stacked_periods(env):
+    # paying the next period early stacks it; cancelling must refund both, not just the last one
+    conn, wallet, plan = env
+    co = billing.subscribe(conn, plan, RATE, now=NOW)
+    pay(wallet, co)
+    billing.reconcile(conn, wallet, now=NOW)
+    co2 = billing.renew(conn, co.token, RATE, now=NOW + DAY)
+    pay(wallet, co2)
+    billing.reconcile(conn, wallet, now=NOW + DAY)
+    _, amount = billing.refund_quote(conn, co.token, now=NOW + 15 * DAY)
+    assert amount == co.amount_zat // 2 + co2.amount_zat - DEFAULT_FEE_ZAT
+
+
+def test_failed_refund_can_be_retried(env):
+    conn, wallet, plan = env
+    co = billing.subscribe(conn, plan, RATE, now=NOW)
+    pay(wallet, co)
+    billing.reconcile(conn, wallet, now=NOW)
+    rid = billing.request_refund(conn, co.token, "utest1" + "x" * 40, now=NOW + DAY)
+
+    class Down:
+        def send(self, *a):
+            raise RuntimeError("node down")
+
+    with pytest.raises(RuntimeError):
+        billing.send_refund(conn, Down(), rid, now=NOW + DAY)
+    assert conn.execute("SELECT status FROM refunds WHERE id=?", (rid,)).fetchone()[0] == "failed"
+    billing.send_refund(conn, wallet, rid, now=NOW + DAY)
+    row = conn.execute("SELECT * FROM refunds WHERE id=?", (rid,)).fetchone()
+    assert row["status"] == "sent" and row["refund_address"] is None and row["error"] is None
+    with pytest.raises(billing.BillingError):
+        billing.send_refund(conn, wallet, rid, now=NOW + DAY)
+
+
+def test_refund_to_transparent_address_has_no_memo(env):
+    conn, wallet, plan = env
+    co = billing.subscribe(conn, plan, RATE, now=NOW)
+    pay(wallet, co)
+    billing.reconcile(conn, wallet, now=NOW)
+    rid = billing.request_refund(conn, co.token, "tm" + "x" * 33, now=NOW + DAY)
+    billing.send_refund(conn, wallet, rid, now=NOW + DAY)
+    assert wallet._load()["sent"][-1]["memo"] is None

@@ -6,7 +6,7 @@ import requests
 from .config import settings
 
 _cache: dict[str, tuple[float, float]] = {}
-FALLBACK_RATE = 150_000.0  # used only if the API and ZENITH_ZEC_KZT are both unavailable
+FALLBACK_RATE = 150_000.0  # used only if the API and TUMAR_ZEC_KZT are both unavailable
 
 
 def zec_kzt_rate(ttl: int = 300) -> float:

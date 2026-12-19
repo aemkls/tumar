@@ -1,4 +1,5 @@
 import sqlite3
+import threading
 from contextlib import contextmanager
 
 from .config import settings
@@ -58,6 +59,7 @@ CREATE TABLE IF NOT EXISTS refunds (
     txid TEXT,
     error TEXT
 );
+CREATE UNIQUE INDEX IF NOT EXISTS refunds_one_per_invoice ON refunds(invoice_id);
 """
 
 
@@ -69,11 +71,18 @@ def connect(path: str | None = None) -> sqlite3.Connection:
     return conn
 
 
+# One connection is shared by FastAPI worker threads and Streamlit sessions. Without this lock
+# one thread's commit or rollback would also commit or roll back another thread's half-done
+# transaction (e.g. a refund rolled back by an unrelated failure).
+_tx_lock = threading.RLock()
+
+
 @contextmanager
 def tx(conn: sqlite3.Connection):
-    try:
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+    with _tx_lock:
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise

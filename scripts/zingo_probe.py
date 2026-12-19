@@ -7,8 +7,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from zenith.config import settings  # noqa: E402
-from zenith.wallet import ZingoWallet  # noqa: E402
+from tumar.config import settings  # noqa: E402
+from tumar.wallet import ZingoWallet  # noqa: E402
 
 w = ZingoWallet(settings.watch_data_dir, settings.spend_data_dir)
 for cmd in (["height"], ["balance"], ["value_transfers"]):

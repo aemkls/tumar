@@ -1,7 +1,7 @@
 import pytest
 
-from zenith import zip321
-from zenith.money import kzt_to_zat, zat_to_zec_str, zec_to_zat
+from tumar import zip321
+from tumar.money import kzt_to_zat, zat_to_zec_str, zec_to_zat
 
 
 def test_amount_formatting():
@@ -17,7 +17,7 @@ def test_kzt_conversion():
 
 
 def test_single_payment_roundtrip():
-    p = zip321.Payment("utest1abc", 1_000_000, memo="Zenith ZNTH-ABCDEFGH", label="Shop & Co", message="Pro plan")
+    p = zip321.Payment("utest1abc", 1_000_000, memo="Tumar TMR-ABCDEFGH", label="Shop & Co", message="Pro plan")
     uri = zip321.build_uri(p)
     assert uri.startswith("zcash:utest1abc?amount=0.01&memo=")
     assert "=" not in uri.split("memo=")[1].split("&")[0]  # no base64 padding

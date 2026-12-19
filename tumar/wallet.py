@@ -114,7 +114,10 @@ class ZingoWallet:
     def _extract_incoming(data, tip: int | None) -> list[Incoming]:
         items = data.get("value_transfers", data) if isinstance(data, dict) else data
         out: list[Incoming] = []
-        for i, vt in enumerate(items):
+        # (txid, output_index) is the dedupe key in the payments table, so the index must not
+        # depend on where the tx sits in the list (new txs shift positions between syncs)
+        per_tx: dict[str, int] = {}
+        for vt in items:
             kind = str(vt.get("kind", "")).lower()
             if kind and "receiv" not in kind:
                 continue
@@ -130,9 +133,11 @@ class ZingoWallet:
                 conf = max(0, tip - int(height) + 1)
             else:
                 conf = 1 if ("confirm" in status or not status) and "pending" not in status else 0
+            idx = per_tx.get(txid, 0)
+            per_tx[txid] = idx + 1
             out.append(Incoming(txid=txid, amount_zat=int(value), memo=memo,
                                 height=int(height) if height else None,
-                                confirmations=conf, output_index=i))
+                                confirmations=conf, output_index=idx))
         return out
 
     def send(self, address: str, amount_zat: int, memo: str | None) -> str:
