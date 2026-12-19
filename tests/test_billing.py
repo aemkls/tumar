@@ -1,0 +1,121 @@
+import pytest
+
+from zenith import billing, reports
+from zenith.db import connect
+from zenith.money import DEFAULT_FEE_ZAT
+from zenith.wallet import MockWallet
+
+RATE = 150_000.0
+NOW = 1_800_000_000
+DAY = 86_400
+
+
+@pytest.fixture
+def env(tmp_path):
+    conn = connect(str(tmp_path / "t.db"))
+    wallet = MockWallet(str(tmp_path / "ledger.json"))
+    plan = billing.create_plan(conn, "Pro", 3_000, 30)
+    return conn, wallet, plan
+
+
+def pay(wallet, co, amount=None, conf=1):
+    wallet.simulate_payment(amount if amount is not None else co.amount_zat, billing.memo_for(co.invoice_code), conf)
+
+
+def test_subscribe_and_pay(env):
+    conn, wallet, plan = env
+    co = billing.subscribe(conn, plan, RATE, now=NOW)
+    assert co.amount_zat == 2_000_000  # 3000 / 150000 ZEC
+    assert not billing.access(conn, co.token, NOW)["active"]
+    pay(wallet, co)
+    rep = billing.reconcile(conn, wallet, now=NOW + 60)
+    assert rep.paid == 1
+    a = billing.access(conn, co.token, NOW + 60)
+    assert a["active"] and a["days_left"] == 30
+
+
+def test_reconcile_is_idempotent(env):
+    conn, wallet, plan = env
+    co = billing.subscribe(conn, plan, RATE, now=NOW)
+    pay(wallet, co)
+    billing.reconcile(conn, wallet, now=NOW)
+    rep = billing.reconcile(conn, wallet, now=NOW)
+    assert rep.new_payments == 0
+
+
+def test_unconfirmed_waits(env):
+    conn, wallet, plan = env
+    co = billing.subscribe(conn, plan, RATE, now=NOW)
+    pay(wallet, co, conf=0)
+    rep = billing.reconcile(conn, wallet, now=NOW)
+    assert rep.waiting_confirmations == 1 and rep.paid == 0
+
+
+def test_underpaid_then_topped_up(env):
+    conn, wallet, plan = env
+    co = billing.subscribe(conn, plan, RATE, now=NOW)
+    pay(wallet, co, amount=co.amount_zat // 2)
+    assert billing.reconcile(conn, wallet, now=NOW).underpaid == 1
+    pay(wallet, co, amount=co.amount_zat - co.amount_zat // 2)
+    assert billing.reconcile(conn, wallet, now=NOW).paid == 1
+
+
+def test_unmatched_payment(env):
+    conn, wallet, plan = env
+    wallet.simulate_payment(5_000, "random tip")
+    assert billing.reconcile(conn, wallet, now=NOW).unmatched == 1
+    assert reports.kpis(conn, NOW)["unmatched_payments"] == 1
+
+
+def test_renewal_extends_from_paid_until(env):
+    conn, wallet, plan = env
+    co = billing.subscribe(conn, plan, RATE, now=NOW)
+    pay(wallet, co)
+    billing.reconcile(conn, wallet, now=NOW)
+    co2 = billing.renew(conn, co.token, RATE, now=NOW + 25 * DAY)
+    pay(wallet, co2)
+    billing.reconcile(conn, wallet, now=NOW + 25 * DAY)
+    a = billing.access(conn, co.token, NOW + 25 * DAY)
+    assert a["paid_until"] == NOW + 60 * DAY
+
+
+def test_expiry(env):
+    conn, wallet, plan = env
+    co = billing.subscribe(conn, plan, RATE, now=NOW)
+    pay(wallet, co)
+    billing.reconcile(conn, wallet, now=NOW)
+    rep = billing.reconcile(conn, wallet, now=NOW + 31 * DAY)
+    assert rep.expired_subscriptions == 1
+    assert not billing.access(conn, co.token, NOW + 31 * DAY)["active"]
+
+
+def test_prorated_refund_wipes_address(env):
+    conn, wallet, plan = env
+    co = billing.subscribe(conn, plan, RATE, now=NOW)
+    pay(wallet, co)
+    billing.reconcile(conn, wallet, now=NOW)
+    _, amount = billing.refund_quote(conn, co.token, now=NOW + 15 * DAY)
+    assert amount == co.amount_zat // 2 - DEFAULT_FEE_ZAT
+    rid = billing.request_refund(conn, co.token, "utest1" + "x" * 40, now=NOW + 15 * DAY)
+    assert not billing.access(conn, co.token, NOW + 15 * DAY)["active"]
+    billing.send_refund(conn, wallet, rid, now=NOW + 15 * DAY)
+    row = conn.execute("SELECT * FROM refunds WHERE id=?", (rid,)).fetchone()
+    assert row["status"] == "sent" and row["refund_address"] is None
+    with pytest.raises(billing.BillingError):
+        billing.request_refund(conn, co.token, "utest1" + "x" * 40, now=NOW + 16 * DAY)
+
+
+def test_token_not_stored_in_plain(env):
+    conn, wallet, plan = env
+    co = billing.subscribe(conn, plan, RATE, now=NOW)
+    dump = "\n".join(conn.iterdump())
+    assert co.token not in dump
+
+
+def test_income_report(env):
+    conn, wallet, plan = env
+    co = billing.subscribe(conn, plan, RATE, now=NOW)
+    pay(wallet, co)
+    billing.reconcile(conn, wallet, now=NOW)
+    inc = reports.income_by_month(conn)
+    assert round(inc.iloc[0]["income_kzt"]) == 3000

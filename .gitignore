@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+*.db
+mock_ledger.json
+wallets/
+.pytest_cache/
