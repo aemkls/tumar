@@ -16,19 +16,73 @@ import streamlit as st
 
 from tumar import billing, reports
 from tumar.config import settings
-from tumar.deps import get_conn, get_wallet
-from tumar.money import zat_to_zec_str
+from tumar.deps import get_conn, get_wallet, load_plugins
+from tumar.money import kzt_to_zat, zat_to_zec_str
 from tumar.rates import zec_kzt_rate
 from tumar.wallet import MockWallet
 
-st.set_page_config(page_title="Tumar", page_icon="🛡️", layout="wide")
+st.set_page_config(page_title="Tumar", page_icon=":material/change_history:", layout="wide")
+
+MARK = ('<svg viewBox="0 0 32 32" width="{s}" height="{s}" fill="none" aria-hidden="true">'
+        '<path d="M16 3 L29 27 H3 Z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>'
+        '<path d="M16 11 L23 24 H9 Z" fill="currentColor"/>'
+        '<path d="M16 3 V0.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>')
+
+# Mercury light world (docs/design/mercury.md): one indigo action, light weights, soft cards, no shadows.
 st.markdown("""
 <style>
-.tumar-hero {padding: 1.2rem 1.4rem; border-radius: 14px;
-  background: linear-gradient(135deg, #1b1a17 0%, #2a2418 100%); color: #f3e6c4; margin-bottom: 1rem;}
-.tumar-hero h1 {margin: 0; font-size: 2rem; color: #e8c770;}
-.tumar-hero p {margin: .3rem 0 0; opacity: .85;}
-.tumar-plan {border: 1px solid rgba(232,199,112,.35); border-radius: 12px; padding: 1rem; margin-bottom: .5rem;}
+:root { --ink:#28253b; --ink2:#554e7b; --slate:#70707d; --fog:#c3c3cc; --night:#171721; --raised:#1e1e2a;
+        --on-dark:#ededf3; --primary:#5266eb; --lav:#edecfb; --hair:rgba(112,115,147,.16); }
+html, body, [class*="st-"] { font-feature-settings: "cv11", "ss01"; }
+.block-container { padding-top: 2.2rem; max-width: 1180px; }
+h1, h2, h3 { letter-spacing: .01em; color: var(--ink); }
+p, li { font-weight: 360; }
+[data-testid="stCaptionContainer"] { color: var(--slate); }
+.stButton button, .stDownloadButton button, .stFormSubmitButton button {
+  min-height: 40px; padding: 0 20px; font-weight: 420; box-shadow: none; }
+.stButton button[kind="secondary"], .stDownloadButton button, .stFormSubmitButton button[kind="secondaryFormSubmit"] {
+  background: rgba(82,102,235,.10); border: 0; color: var(--ink); }
+.stButton button:active { transform: scale(.98); }
+[data-testid="stMetric"] { background: #fff; border: 1px solid var(--hair); border-radius: 16px; padding: 16px 20px; }
+[data-testid="stMetricLabel"] p { font-size: 13px; letter-spacing: .02em; color: var(--slate); font-weight: 420; }
+[data-testid="stMetricValue"] { font-size: 30px; font-weight: 360; letter-spacing: .01em; font-variant-numeric: tabular-nums; }
+[data-testid="stCode"] pre, code { border-radius: 12px; }
+[data-testid="stSidebar"] .t-brand { display:flex; align-items:center; gap:10px; color: var(--on-dark);
+  font-size: 20px; font-weight: 480; letter-spacing: .02em; margin: 4px 0 2px; }
+[data-testid="stSidebar"] .t-sub { color: #9cb4e8; font-size: 13px; font-weight: 420; margin-bottom: 18px; }
+[data-testid="stSidebar"] .t-kv { color: #c3c3cc; font-size: 13px; line-height: 1.9; font-variant-numeric: tabular-nums; }
+[data-testid="stSidebar"] .t-kv b { color: var(--on-dark); font-weight: 420; }
+.t-hero { background: var(--night); color: var(--on-dark); border-radius: 16px; padding: 40px 40px 36px; margin-bottom: 28px; }
+.t-eyebrow { font-size: 13px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase; color: #9cb4e8; }
+.t-hero h1 { text-wrap: balance; color: var(--on-dark); font-size: 44px; font-weight: 480; line-height: 1.1; margin: 10px 0 12px; }
+.t-hero p { color: #c3c3cc; font-size: 18px; font-weight: 360; max-width: 640px; margin: 0; }
+.t-plan { background:#fff; border:1px solid var(--hair); border-radius:16px; padding:22px 22px 14px; margin-bottom:10px; }
+.t-plan .n { font-size: 14px; font-weight: 500; letter-spacing:.08em; text-transform:uppercase; color: var(--ink2); }
+.t-plan .p { font-size: 34px; font-weight: 360; color: var(--ink); margin: 8px 0 2px; font-variant-numeric: tabular-nums; }
+.t-plan .d { font-size: 14px; color: var(--slate); }
+.t-compare { display:grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 8px 0 8px; }
+.t-col { border-radius: 16px; padding: 22px 24px; }
+.t-col.card { background: #fff; border: 1px solid var(--hair); }
+.t-col.tumar { background: var(--lav); }
+.t-col h4 { margin: 0 0 12px; font-size: 15px; font-weight: 500; color: var(--ink); }
+.t-col ul { margin: 0; padding-left: 18px; }
+.t-col li { color: var(--ink2); font-size: 15px; line-height: 1.7; }
+.t-col.card li { text-decoration: line-through; text-decoration-color: rgba(194,65,75,.55); }
+.t-pay { padding-top: 6px; }
+.t-amt { font-size: 48px; font-weight: 360; color: var(--ink); line-height: 1.1; margin: 8px 0 6px; font-variant-numeric: tabular-nums; }
+.t-amt span { font-size: 20px; color: var(--slate); font-weight: 420; }
+.t-kzt { color: var(--slate); font-size: 15px; font-variant-numeric: tabular-nums; }
+.t-row { margin: 22px 0 18px; color: var(--ink2); font-size: 15px; display:flex; align-items:center; gap:10px; }
+.t-row b { font-weight: 500; color: var(--ink); font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 14px; }
+.t-dot { width: 8px; height: 8px; border-radius: 50%; background: #b7791f; box-shadow: 0 0 0 4px rgba(183,121,31,.15); }
+.t-wallet { display:inline-flex; align-items:center; height:40px; padding:0 22px; border-radius:32px; background:var(--primary);
+  color:#fff !important; text-decoration:none !important; font-weight:420; margin-bottom: 12px; }
+[data-testid="stImage"] img { border-radius: 16px; border: 1px solid var(--hair); background:#fff; padding: 8px; }
+.t-head { margin: 0 0 22px; }
+.t-h1 { font-size: 34px; font-weight: 480; line-height: 1.18; margin: 8px 0 0; color: var(--ink); text-wrap: balance; letter-spacing: .005em; }
+.t-h1 span { color: #9a96b0; }
+.t-section { font-size: 13px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase; color: var(--slate); margin: 28px 0 10px; }
+@media (max-width: 720px) { .t-compare { grid-template-columns: 1fr; } .t-hero { padding: 28px 22px; } .t-hero h1 { font-size: 32px; } }
 </style>
 """, unsafe_allow_html=True)
 
@@ -56,6 +110,8 @@ def db():
 
 
 conn = db()
+# re-register event handlers on every run: Streamlit reloads edited modules, which empties the event bus
+load_plugins(conn)
 wallet = get_wallet()
 IS_MOCK = isinstance(wallet, MockWallet)
 
@@ -76,56 +132,92 @@ def qr_png(data: str) -> bytes:
     return buf.getvalue()
 
 
+def header(eyebrow: str, title: str, rest: str = ""):
+    st.markdown(f'<div class="t-head"><div class="t-eyebrow" style="color:#70707d">{html.escape(eyebrow)}</div>'
+                f'<div class="t-h1">{html.escape(title)} <span>{html.escape(rest)}</span></div></div>', unsafe_allow_html=True)
+
+
+def table(data):
+    import pandas as pd
+    df = data if isinstance(data, pd.DataFrame) else pd.DataFrame(data)
+    df = df.rename(columns=lambda c: str(c).replace("_", " ").capitalize())
+    if df.empty:
+        st.caption("Nothing here yet.")
+    else:
+        st.dataframe(df, width="stretch", hide_index=True)
+
+
 def fmt_ts(ts):
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else "-"
 
 
 def show_checkout(co: billing.Checkout, where: str = "main"):
-    c1, c2 = st.columns([1, 2])
-    c1.image(qr_png(co.uri), caption="Scan with a Zcash wallet (testnet)")
-    c2.metric("To pay", f"{zat_to_zec_str(co.amount_zat)} ZEC", f"≈ {co.price_kzt:,.0f} ₸", delta_color="off")
     left = max(0, co.expires_at - int(time.time()))
-    c2.caption(f"Rate locked at {co.rate_kzt:,.0f} ₸/ZEC for {left // 60} more minutes. "
-               "The price is shown in tenge, the payment settles in ZEC only.")
-    c2.code(co.uri, language=None)
-    c2.markdown(f"Invoice **{co.invoice_code}** · [Open in wallet]({co.uri})")
-    if IS_MOCK and c2.button("Demo: simulate payment", key=f"sim_{where}_{co.invoice_code}"):
+    c1, c2 = st.columns([1, 2], gap="large")
+    c1.image(qr_png(co.uri), width="stretch")
+    c1.caption("Scan with a Zcash wallet on testnet")
+    c2.markdown(f"""<div class="t-pay">
+      <div class="t-eyebrow" style="color:#70707d">Amount due</div>
+      <div class="t-amt">{zat_to_zec_str(co.amount_zat)} <span>ZEC</span></div>
+      <div class="t-kzt">≈ {co.price_kzt:,.0f} ₸ at {co.rate_kzt:,.0f} ₸/ZEC · rate held {left // 60} min</div>
+      <div class="t-row"><span class="t-dot"></span>Waiting for payment · invoice <b>{html.escape(co.invoice_code)}</b></div>
+      <a class="t-wallet" href="{html.escape(co.uri, quote=True)}">Open in wallet</a>
+    </div>""", unsafe_allow_html=True)
+    with c2.expander("Payment request (ZIP-321)"):
+        st.code(co.uri, language=None)
+        st.caption("Tenge is shown for reference only. The payment settles in ZEC.")
+    if IS_MOCK and c2.button("Simulate payment (demo mode)", key=f"sim_{where}_{co.invoice_code}"):
         wallet.simulate_payment(co.amount_zat, billing.memo_for(co.invoice_code))
         sync()
         st.rerun()
 
 
-st.sidebar.markdown("## 🛡️ Tumar")
-st.sidebar.caption("Private subscriptions in shielded ZEC")
-page = st.sidebar.radio("View", ["Customer", "Merchant cabinet", "Accounting", "Developers"])
+st.sidebar.markdown(f'<div class="t-brand">{MARK.format(s=22)}<span>Tumar</span></div>'
+                    '<div class="t-sub">Private subscriptions in shielded ZEC</div>', unsafe_allow_html=True)
+page = st.sidebar.radio("View", ["Customer", "Merchant cabinet", "Accounting", "Developers"],
+                        label_visibility="collapsed")
 st.sidebar.divider()
-st.sidebar.write(f"Wallet: `{settings.wallet_backend}` · chain: `{settings.zingo_chain}`")
-st.sidebar.write(f"Rate: {zec_kzt_rate():,.0f} ₸/ZEC")
+st.sidebar.markdown(
+    f'<div class="t-kv">Wallet <b>{html.escape(settings.wallet_backend)}</b><br>'
+    f'Network <b>{html.escape(settings.zingo_chain)}</b><br>'
+    f'Rate <b>{zec_kzt_rate():,.0f} ₸ / ZEC</b></div>', unsafe_allow_html=True)
 
-# Merchant pages can send refunds and add webhooks. If a real admin key is set (any value other
-# than the public default), ask for it before showing them; local demos keep working without it.
-_ADMIN_KEY = os.getenv("TUMAR_ADMIN_KEY", "change-me")
-if page != "Customer" and _ADMIN_KEY not in ("", "change-me"):
+ADMIN_KEY = os.getenv("TUMAR_ADMIN_KEY", "change-me")
+if page != "Customer" and ADMIN_KEY not in ("", "change-me"):
     import hmac
-    entered = st.sidebar.text_input("Admin key", type="password", key="admin_key")
-    if not hmac.compare_digest(entered.encode(), _ADMIN_KEY.encode()):
-        st.info("Enter the admin key in the sidebar to open the merchant pages.")
+    entered = st.sidebar.text_input("Merchant key", type="password", key="admin_key")
+    if not hmac.compare_digest(entered.encode(), ADMIN_KEY.encode()):
+        header("Merchant area", "Enter the merchant key", "in the sidebar to continue.")
         st.stop()
 
 # ---------------- customer ----------------
 if page == "Customer":
-    st.markdown(f"""<div class="tumar-hero"><h1>{html.escape(settings.merchant_name)}</h1>
-    <p>No email, no phone, no card. Pay from any shielded Zcash wallet and keep your access token.</p></div>""",
-                unsafe_allow_html=True)
+    st.markdown(f"""<div class="t-hero"><div class="t-eyebrow">{html.escape(settings.merchant_name)}</div>
+    <h1>Subscribe without handing over who you are.</h1>
+    <p>No email, no phone, no card. Pay from any shielded Zcash wallet and keep one access token.
+    That token is your whole account.</p></div>""", unsafe_allow_html=True)
     rate = zec_kzt_rate()
     plans = billing.list_plans(conn)
     cols = st.columns(max(1, len(plans)))
     for col, p in zip(cols, plans):
         with col:
-            st.markdown(f"""<div class="tumar-plan"><h3>{html.escape(p['name'])}</h3>
-            <p><b>{p['price_kzt']:,.0f} ₸</b> / {p['period_days']} days</p></div>""", unsafe_allow_html=True)
-            if st.button("Subscribe", key=f"plan_{p['id']}", width="stretch"):
+            st.markdown(f"""<div class="t-plan"><div class="n">{html.escape(p['name'])}</div>
+            <div class="p">{p['price_kzt']:,.0f} ₸</div>
+            <div class="d">every {p['period_days']} days · ≈ {zat_to_zec_str(kzt_to_zat(p['price_kzt'], rate))} ZEC</div></div>""",
+                        unsafe_allow_html=True)
+            if st.button("Subscribe", key=f"plan_{p['id']}", type="primary", width="stretch"):
                 st.session_state.checkout = billing.subscribe(conn, p["id"], rate)
+
+    if not st.session_state.get("checkout"):
+        st.markdown('<div class="t-section">What the merchant learns about you</div>', unsafe_allow_html=True)
+        st.markdown("""<div class="t-compare">
+        <div class="t-col card"><h4>Paying by card</h4><ul>
+          <li>Full name and card number</li><li>Email and phone</li><li>Bank and billing address</li>
+          <li>Every charge, kept for years</li></ul></div>
+        <div class="t-col tumar"><h4>Paying with Tumar</h4><ul>
+          <li>A plan was paid, and when it ends</li><li>A random invoice code</li>
+          <li>Nothing else. Your address and balance stay shielded.</li></ul></div></div>""",
+                    unsafe_allow_html=True)
 
     co = st.session_state.get("checkout")
     if co:
@@ -147,7 +239,7 @@ if page == "Customer":
                 st.rerun()
 
     st.divider()
-    st.subheader("My subscription")
+    st.markdown('<div class="t-section">Already subscribed</div>', unsafe_allow_html=True)
     token = st.text_input("Access token", type="password")
     if token:
         try:
@@ -186,7 +278,7 @@ if page == "Customer":
 
 # ---------------- merchant ----------------
 elif page == "Merchant cabinet":
-    st.header("Merchant cabinet")
+    header("Merchant cabinet", "Your subscribers, without their identities.", "Income, renewals and refunds in one place.")
     if st.button("Sync wallet and reconcile", type="primary"):
         with st.spinner("Syncing the watch-only wallet..."):
             rep = sync()
@@ -202,16 +294,16 @@ elif page == "Merchant cabinet":
 
     tabs = st.tabs(["Subscriptions", "Renewals", "Invoices", "Refunds", "Unmatched payments", "Plans"])
     with tabs[0]:
-        st.dataframe(reports.subscriptions_table(conn), width="stretch")
+        table(reports.subscriptions_table(conn))
     with tabs[1]:
         st.caption("Zcash has no pull payments. Subscriptions close to expiry or in the grace period get "
                    "a fresh ZIP-321 renewal link, which your SaaS shows to the customer through /access.")
-        st.dataframe(billing.dunning_list(conn), width="stretch")
+        table(billing.dunning_list(conn))
     with tabs[2]:
-        st.dataframe(reports.invoices_table(conn), width="stretch")
+        table(reports.invoices_table(conn))
     with tabs[3]:
         df = reports.refunds_table(conn)
-        st.dataframe(df, width="stretch")
+        table(df)
         for rid, rst in df[df.status.isin(["requested", "failed"])][["id", "status"]].itertuples(index=False):
             if st.button(("Retry" if rst == "failed" else "Send") + f" refund #{rid}", key=f"rf_{rid}"):
                 try:
@@ -222,7 +314,7 @@ elif page == "Merchant cabinet":
                     st.error(str(e))
     with tabs[4]:
         st.caption("Payments that reached the merchant address without a known invoice code.")
-        st.dataframe(reports.unmatched_payments(conn), width="stretch")
+        table(reports.unmatched_payments(conn))
     with tabs[5]:
         with st.form("plan"):
             name = st.text_input("Name")
@@ -231,26 +323,42 @@ elif page == "Merchant cabinet":
             if st.form_submit_button("Add plan") and name:
                 billing.create_plan(conn, name, price, int(days))
                 st.rerun()
-        st.dataframe([dict(p) for p in billing.list_plans(conn, only_active=False)], width="stretch")
+        table([dict(p) for p in billing.list_plans(conn, only_active=False)])
 
 # ---------------- accounting ----------------
 elif page == "Accounting":
-    st.header("Accounting")
-    st.caption("Built from a watch-only wallet: the reporting server can see income but cannot spend it. "
-               "Tenge figures use the rate locked at invoice time and are for reference, not tax filing.")
+    header("Accounting", "Books from a watch-only wallet.", "The server can read income but never spend it.")
+    st.caption("Tenge figures use the rate locked when each invoice was issued. Reference numbers, not a tax filing.")
     inc = reports.income_by_month(conn)
-    st.dataframe(inc, width="stretch")
-    if not inc.empty:
-        st.bar_chart(inc.set_index("month")[["net_kzt"]])
+    if inc.empty:
+        st.caption("No paid invoices yet.")
+    else:
+        tot = inc[["income_zec", "refunds_zec", "net_zec", "net_kzt"]].sum()
+        m = st.columns(4)
+        m[0].metric("Net, ZEC", f"{tot.net_zec:.8f}".rstrip("0").rstrip("."))
+        m[1].metric("Net, ₸", f"{tot.net_kzt:,.0f}")
+        m[2].metric("Income, ZEC", f"{tot.income_zec:.8f}".rstrip("0").rstrip("."))
+        m[3].metric("Refunds, ZEC", f"{tot.refunds_zec:.8f}".rstrip("0").rstrip("."))
+        st.markdown('<div class="t-section">By month</div>', unsafe_allow_html=True)
+        st.dataframe(inc, width="stretch", hide_index=True, column_config={
+            "month": "Month",
+            "income_zec": st.column_config.NumberColumn("Income, ZEC", format="%.8f"),
+            "income_kzt": st.column_config.NumberColumn("Income, ₸", format="localized"),
+            "refunds_zec": st.column_config.NumberColumn("Refunds, ZEC", format="%.8f"),
+            "refunds_kzt": st.column_config.NumberColumn("Refunds, ₸", format="localized"),
+            "net_zec": st.column_config.NumberColumn("Net, ZEC", format="%.8f"),
+            "net_kzt": st.column_config.NumberColumn("Net, ₸", format="localized")})
+        if len(inc) > 1:
+            st.bar_chart(inc.set_index("month")[["net_kzt"]], color="#5266eb", height=220,
+                         x_label="", y_label="Net, ₸")
     st.download_button("Export CSV", inc.to_csv(index=False), f"tumar-income-{int(time.time())}.csv")
     if ui_audit:
         st.divider()
-        st.subheader("Share with an accountant")
         ui_audit.render(conn, base_url=os.getenv("TUMAR_PUBLIC_URL", "http://localhost:8000"))
 
 # ---------------- developers ----------------
 else:
-    st.header("Developers")
+    header("Developers", "Two API calls and you sell subscriptions.", "Or one script tag.")
     st.markdown("""
 Your SaaS backend needs two calls:
 

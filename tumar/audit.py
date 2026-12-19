@@ -19,7 +19,7 @@ import json
 import os
 import secrets
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
@@ -296,64 +296,389 @@ _MESSAGES = {"not found": "This report link does not exist.",
              "bad key": "This report link is incomplete or wrong.",
              "revoked": "The merchant has revoked this report link.",
              "expired": "This report link has expired. Ask the merchant for a new one."}
+# Error page copy: (headline, what happened, what to do).
+_ERROR_PAGES = {
+    "not found": ("We could not find this statement.",
+                  "The link points to a statement that does not exist on this server.",
+                  "Check that you opened the full link, or ask the merchant for a new link."),
+    "bad key": ("This link is incomplete.",
+                "The access key at the end of the link is missing or does not match.",
+                "Open the link exactly as the merchant sent it, or ask the merchant for a new link."),
+    "revoked": ("The merchant closed this link.",
+                "This statement is no longer shared. The figures were not changed, only access was removed.",
+                "Ask the merchant for a new link if you still need the statement."),
+    "expired": ("This link has expired.",
+                "Statement links stop working after the date the merchant chose when sharing.",
+                "Ask the merchant for a new link."),
+}
 
+_MARK = ('<svg class="mark" viewBox="0 0 32 32" fill="none" aria-hidden="true" focusable="false">'
+         '<path d="M16 3 L29 27 H3 Z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>'
+         '<path d="M16 11 L23 24 H9 Z" fill="currentColor"/>'
+         '<path d="M16 3 V0.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>')
+
+# Inter is optional: the font link is a progressive enhancement, the stack falls back to system UI faces.
+_FONTS = ('<link rel="preconnect" href="https://fonts.googleapis.com">'
+          '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+          '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300..600'
+          '&amp;family=JetBrains+Mono:wght@400&amp;display=swap">')
+
+# Tumar tokens (static/tokens.css, from docs/design/mercury.md) inlined so the page has no
+# dependency on the app's static files. Light world, one indigo accent, no shadows.
 _CSS = """
-body{font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1d1d1f;max-width:900px;
-margin:32px auto;padding:0 20px;line-height:1.45}
-h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:28px 0 8px}
-.meta{color:#555;font-size:14px}.badge{display:inline-block;background:#f4b728;color:#1d1d1f;border-radius:4px;
-padding:1px 8px;font-size:12px;font-weight:600;margin-left:6px;vertical-align:middle}
-.cards{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}.card{border:1px solid #ddd;border-radius:8px;
-padding:10px 14px;min-width:150px}.card b{display:block;font-size:18px}.card span{font-size:12px;color:#666}
-table{border-collapse:collapse;width:100%;font-size:14px}th,td{border-bottom:1px solid #e5e5e5;padding:6px 8px;
-text-align:right}th:first-child,td:first-child{text-align:left}th{background:#fafafa}
-tfoot td{font-weight:600}code{font-size:12px;word-break:break-all}.note{color:#666;font-size:13px}
-@media print{.badge{border:1px solid #999}body{margin:0}}
+:root{--primary:#5266eb;--canvas:#fbfcfd;--surface:#fff;--tint:#fbfbff;--lavender:#edecfb;--night:#171721;
+--ink:#28253b;--ink-2:#554e7b;--muted:#8a85a6;--on-dark:#ededf3;--fog:#c3c3cc;
+--rule:rgba(112,115,147,.16);--rule-strong:rgba(40,37,59,.55);--wash:rgba(82,102,235,.07);
+--font:"Inter",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--canvas);color:var(--ink);font-family:var(--font);font-weight:360;
+font-size:15px;line-height:1.5;font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased}
+.num,.tabular-nums,table,.stat-figure,time{font-variant-numeric:tabular-nums lining-nums}
+.wrap{max-width:960px;margin:0 auto;padding:0 32px}
+.bar{background:var(--night);color:var(--on-dark)}
+.bar .wrap{display:flex;align-items:center;justify-content:space-between;height:56px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:480;font-size:16px;letter-spacing:.01em}
+.mark{width:20px;height:20px;color:var(--on-dark)}
+.ro{font-size:13px;font-weight:420;color:var(--on-dark);background:rgba(175,178,206,.2);border-radius:40px;
+padding:6px 14px;letter-spacing:.01em}
+main.wrap{padding-top:56px;padding-bottom:24px}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:24px}
+h1{font-size:34px;line-height:1.15;font-weight:480;letter-spacing:.005em;margin:0;max-width:30ch;text-wrap:balance}
+h1 .lead{color:var(--ink)}h1 .cont{color:var(--muted)}
+.print{flex:none;font:inherit;font-size:14px;font-weight:420;color:var(--ink);background:rgba(82,102,235,.1);
+border:0;border-radius:40px;height:36px;padding:0 16px;cursor:pointer;margin-top:4px}
+.print:hover{background:rgba(82,102,235,.16)}
+.print:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.meta{display:flex;flex-wrap:wrap;gap:16px 32px;margin:28px 0 0;padding:0}
+.meta div{min-width:0}
+.meta time{white-space:nowrap}
+.meta dt{font-size:13px;color:var(--ink-2);font-weight:420;margin:0 0 2px}
+.meta dd{margin:0;font-size:14px;font-weight:420}
+.stats{display:grid;grid-template-columns:1.5fr 1fr 1fr .8fr;gap:12px;margin:40px 0 0}
+.stat{border-radius:16px;background:var(--tint);padding:20px 22px 22px;box-shadow:inset 0 0 0 1px var(--rule)}
+.stat.net{background:var(--lavender);box-shadow:none}
+.stat-label{font-size:13px;font-weight:420;color:var(--ink-2);margin:0 0 14px}
+.stat-figure{font-size:22px;font-weight:420;line-height:1.1;letter-spacing:-.005em;white-space:nowrap}
+.stat.net .stat-figure{font-size:32px;font-weight:480}
+.unit{font-size:.58em;color:var(--ink-2);font-weight:420;margin-left:4px;letter-spacing:.02em}
+.stat-sub{margin-top:8px;font-size:14px;color:var(--ink-2);white-space:nowrap}
+.tz{color:var(--muted);opacity:.7}
+.zero{color:var(--muted)}
+section{margin-top:56px}
+h2{font-size:20px;line-height:1.3;font-weight:480;margin:0 0 4px;letter-spacing:.005em}
+h2 .cont{color:var(--muted);font-weight:420}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;margin-top:16px}
+table{width:100%;border-collapse:collapse;font-size:14px;table-layout:fixed}
+th{font-size:13px;font-weight:420;color:var(--ink-2);text-align:right;padding:0 0 10px 16px;
+border-bottom:1px solid var(--rule-strong);white-space:nowrap;vertical-align:bottom}
+th small{display:block;font-size:12px;color:var(--muted);font-weight:360}
+td{text-align:right;padding:12px 0 12px 16px;border-bottom:1px solid var(--rule);vertical-align:top;white-space:nowrap}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+td .k{display:block;font-size:13px;color:var(--ink-2);margin-top:2px}
+td.n{color:var(--ink-2)}
+tbody tr:hover td{background:var(--wash)}
+tfoot td{border-bottom:0;border-top:1px solid var(--rule-strong);font-weight:480;padding-top:14px}
+tfoot td .k{font-weight:420}
+.empty td{color:var(--ink-2);text-align:left}
+.c-name{width:22%}.c-n{width:12%}.c-wide{width:44%}
+.verify{margin-top:20px;background:var(--tint);border-radius:16px;padding:24px;box-shadow:inset 0 0 0 1px var(--rule)}
+.verify p{margin:0;max-width:68ch;color:var(--ink-2)}
+.verify p.absent{max-width:none}
+.sig{display:grid;grid-template-columns:150px 1fr;gap:10px 16px;margin:20px 0}
+.sig dt{font-size:13px;color:var(--ink-2);font-weight:420;padding-top:2px}
+.sig dd{margin:0;font-family:var(--mono);font-size:13px;line-height:1.55;word-break:break-all;color:var(--ink)}
+.absent{padding-top:16px;border-top:1px solid var(--rule)}
+.absent strong{font-weight:480;color:var(--ink)}
+footer{margin:56px 0 0;padding:20px 0 48px;border-top:1px solid var(--rule);font-size:13px;color:var(--ink-2)}
+footer p{margin:0 0 4px;max-width:72ch}
+/* error page */
+.err{max-width:560px;padding:96px 0 120px}
+.err h1{font-size:32px;max-width:none}
+.err p{font-size:16px;margin:16px 0 0;color:var(--ink-2);max-width:52ch}
+.err .todo{margin-top:28px;padding:16px 20px;background:var(--lavender);border-radius:12px;color:var(--ink)}
+.err .code{margin-top:28px;font-size:13px;color:var(--muted)}
+@media (max-width:760px){
+.wrap{padding:0 20px}
+main.wrap{padding-top:36px}
+h1{font-size:26px}
+.print{display:none}
+.meta{display:block;margin-top:24px;border-top:1px solid var(--rule)}
+.meta div{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-bottom:1px solid var(--rule)}
+.meta dt{margin:0}
+.meta dd{text-align:right}
+.stats{grid-template-columns:1fr 1fr}
+.stat.net{grid-column:1/-1}
+.stat{padding:16px 18px 18px}
+.stat-figure{font-size:17px}
+.stat.net .stat-figure{font-size:28px}
+.stat-label{margin-bottom:10px}
+section{margin-top:44px}
+.stat.count{grid-column:1/-1;display:flex;align-items:baseline;gap:12px}
+.stat.count .stat-label{margin:0;flex:1}
+.stat.count .stat-sub{margin:0}
+.stat.count .stat-figure{font-size:20px}
+}
+@media (max-width:560px){
+.ledger,.ledger tbody,.ledger tfoot,.ledger tr,.ledger td{display:block}
+.ledger colgroup,.ledger thead{display:none}
+.ledger tr{padding:14px 0;border-bottom:1px solid var(--rule)}
+.ledger tfoot tr{border-bottom:0;border-top:1px solid var(--rule-strong)}
+.ledger td,.ledger tfoot td{border:0;padding:3px 0;display:grid;grid-template-columns:1fr auto;column-gap:12px;
+text-align:right}
+.ledger td::before{content:attr(data-label);text-align:left;color:var(--ink-2);font-weight:360;grid-row:span 2}
+.ledger td:first-child{display:block;text-align:left;font-weight:480;padding-bottom:6px}
+.ledger td:first-child::before{content:none}
+.ledger tbody tr:hover td{background:none}
+.ledger .empty td{font-weight:360}
+.scroll{overflow:visible}
+.sig{grid-template-columns:1fr;gap:4px}
+.sig dd{margin-bottom:10px}
+.verify{padding:20px}
+.err{padding:56px 0 80px}
+.err h1{font-size:26px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media print{
+@page{margin:16mm 14mm}
+body{background:#fff;font-size:11pt}
+.wrap{max-width:none;padding:0}
+.bar{background:#fff;color:var(--ink);border-bottom:1px solid var(--rule-strong)}
+.bar .wrap{height:auto;padding:0 0 8px}
+.mark{color:var(--ink)}
+.ro{background:none;color:var(--ink-2);padding:0}
+.print{display:none}
+main{padding-top:20px}
+h1{font-size:22pt;max-width:none}
+.stats{gap:8px}
+.stat,.stat.net,.verify{background:#fff;box-shadow:inset 0 0 0 1px var(--rule-strong)}
+tbody tr:hover td{background:none}
+section,table,.stats,.verify{break-inside:avoid;page-break-inside:avoid}
+tr{break-inside:avoid}
+.scroll{overflow:visible}
+footer{padding-bottom:0}
+}
 """
 
 
-def _render_html(snap: dict, meta: dict) -> str:
-    e = lambda v: html.escape(str(v))  # noqa: E731
-    t = snap["totals"]
-    month_rows = "".join(
-        f"<tr><td>{e(m['month'])}</td><td>{e(m['paid_invoices'])}</td><td>{e(m['income_zec'])}</td>"
-        f"<td>{e(m['income_kzt'])}</td><td>{e(m['refunds_zec'])}</td><td>{e(m['refunds_kzt'])}</td>"
-        f"<td>{e(m['net_zec'])}</td><td>{e(m['net_kzt'])}</td></tr>" for m in snap["months"])
-    plan_rows = "".join(
-        f"<tr><td>{e(p['plan'])}</td><td>{e(p['paid_invoices'])}</td><td>{e(p['income_zec'])}</td>"
-        f"<td>{e(p['income_kzt'])}</td></tr>" for p in snap["by_plan"]) or \
-        '<tr><td colspan="4">No paid invoices in this period.</td></tr>'
-    label = f" &middot; {e(meta['label'])}" if meta.get("label") else ""
+def _e(v) -> str:
+    return html.escape(str(v))
+
+
+def _dt(iso: str) -> datetime:
+    return datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def _day(d: datetime) -> str:
+    return f"{d.day} {d:%b %Y}"
+
+
+def _when(iso: str) -> str:
+    d = _dt(iso)
+    return f'<time datetime="{_e(iso)}">{_e(_day(d))}, {d:%H:%M} UTC</time>'
+
+
+def _period_phrase(period: dict) -> str:
+    """Human period for the headline. The stored end is exclusive, people read it inclusive."""
+    start, end = _dt(period["from"]), _dt(period["to"])
+    last = end - timedelta(seconds=1)
+    whole_months = start.day == 1 and start.time() == datetime.min.time() \
+        and end.day == 1 and end.time() == datetime.min.time()
+    if whole_months:
+        if (start.year, start.month) == (last.year, last.month):
+            return f"{start:%B %Y}"
+        if start.year == last.year:
+            return f"{start:%B} to {last:%B %Y}"
+        return f"{start:%B %Y} to {last:%B %Y}"
+    if start.date() == last.date():
+        return _day(start)
+    if start.year == last.year:
+        return f"{start.day} {start:%b} to {_day(last)}"
+    return f"{_day(start)} to {_day(last)}"
+
+
+def _period_short(period: dict) -> str:
+    start, last = _dt(period["from"]), _dt(period["to"]) - timedelta(seconds=1)
+    return (f'<time datetime="{_e(period["from"])}">{_e(_day(start))}</time> to '
+            f'<time datetime="{_e(period["to"])}">{_e(_day(last))}</time>')
+
+
+def _sign_prefix(s: str) -> tuple[str, str]:
+    return ("\u2212", s[1:]) if s.startswith("-") else ("", s)
+
+
+def _fmt_zec(v) -> str:
+    """ZEC with all 8 decimals kept, trailing zeros dimmed so the significant part reads first."""
+    sign, s = _sign_prefix(str(v))
+    if not s.replace(".", "", 1).isdigit():
+        return _e(v)
+    if "." in s:
+        whole, frac = s.split(".", 1)
+        sig = frac.rstrip("0")
+        keep = max(len(sig), 2)
+        if len(frac) - keep < 4:  # dimming one or two digits reads as a rendering glitch
+            keep = len(frac)
+        head, tail = f"{whole}.{frac[:keep]}", frac[keep:]
+    else:
+        head, tail = s, ""
+    cls = ' class="zero"' if s.strip("0.") == "" else ""
+    out = f"<span{cls}>{_e(sign + head)}"
+    if tail:
+        out += f'<span class="tz">{_e(tail)}</span>'
+    return out + "</span>"
+
+
+def _fmt_kzt(v) -> str:
+    """Whole tenge grouped with a narrow no-break space, the Kazakh convention."""
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return _e(v)
+    txt = f"{abs(n):,}".replace(",", "\u202f")
+    txt = ("\u2212" if n < 0 else "") + txt
+    cls = ' class="zero"' if n == 0 else ""
+    return f"<span{cls}>{_e(txt)}</span>"
+
+
+def _month_label(m: str) -> str:
+    try:
+        d = datetime.strptime(m, "%Y-%m")
+    except ValueError:
+        return _e(m)
+    return f'<time datetime="{_e(m)}">{_e(d.strftime("%b %Y"))}</time>'
+
+
+def _money_cell(zec, kzt, label: str = "") -> str:
+    return f'<td data-label="{label}">{_fmt_zec(zec)}<span class="k">{_fmt_kzt(kzt)}</span></td>'
+
+
+def _page(title: str, body: str) -> str:
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Report by {e(snap['issuer'])}</title><style>{_CSS}</style></head><body>
-<h1>Read-only report shared by {e(snap['issuer'])}<span class="badge">read-only</span></h1>
-<div class="meta">Period {e(snap['period']['from'])} to {e(snap['period']['to'])} (end exclusive){label}<br>
-Link expires {e(meta['expires_at'])} &middot; generated {e(snap['generated_at'])}</div>
-<div class="cards">
-<div class="card"><span>Income</span><b>{e(t['income_zec'])} ZEC</b><span>{e(t['income_kzt'])} KZT</span></div>
-<div class="card"><span>Refunds</span><b>{e(t['refunds_zec'])} ZEC</b><span>{e(t['refunds_kzt'])} KZT</span></div>
-<div class="card"><span>Net</span><b>{e(t['net_zec'])} ZEC</b><span>{e(t['net_kzt'])} KZT</span></div>
-<div class="card"><span>Paid invoices</span><b>{e(t['paid_invoices'])}</b></div>
-</div>
-<h2>By month</h2>
-<table><thead><tr><th>Month</th><th>Paid invoices</th><th>Income ZEC</th><th>Income KZT</th>
-<th>Refunds ZEC</th><th>Refunds KZT</th><th>Net ZEC</th><th>Net KZT</th></tr></thead>
-<tbody>{month_rows}</tbody>
-<tfoot><tr><td>Total</td><td>{e(t['paid_invoices'])}</td><td>{e(t['income_zec'])}</td><td>{e(t['income_kzt'])}</td>
-<td>{e(t['refunds_zec'])}</td><td>{e(t['refunds_kzt'])}</td><td>{e(t['net_zec'])}</td><td>{e(t['net_kzt'])}</td>
-</tr></tfoot></table>
-<h2>By plan</h2>
-<table><thead><tr><th>Plan</th><th>Paid invoices</th><th>Income ZEC</th><th>Income KZT</th></tr></thead>
-<tbody>{plan_rows}</tbody></table>
-<h2>Integrity</h2>
-<p class="note">SHA-256 of the report data: <code>{e(snap['digest'])}</code><br>
-Server signature (HMAC-SHA256): <code>{e(snap['signature'])}</code><br>
-The merchant can prove these figures were not edited by checking this digest against Tumar.</p>
-<p class="note">{e(snap['note'])} This page contains aggregated totals only: no customer data,
-addresses, memos or transaction ids.</p>
+<title>{title}</title>{_FONTS}<style>{_CSS}</style></head><body>
+<header class="bar"><div class="wrap"><div class="brand">{_MARK}<span>Tumar</span></div>
+<span class="ro">Read-only statement</span></div></header>
+{body}
 </body></html>"""
+
+
+def _render_html(snap: dict, meta: dict) -> str:
+    e = _e
+    t = snap["totals"]
+    issuer = e(snap["issuer"])
+
+    month_rows = "".join(
+        f'<tr><td>{_month_label(m["month"])}</td><td class="n" data-label="Paid invoices">{e(m["paid_invoices"])}</td>'
+        f'{_money_cell(m["income_zec"], m["income_kzt"], "Income")}'
+        f'{_money_cell(m["refunds_zec"], m["refunds_kzt"], "Refunds")}'
+        f'{_money_cell(m["net_zec"], m["net_kzt"], "Net")}</tr>' for m in snap["months"])
+
+    def share(zec) -> str:
+        try:
+            whole = Decimal(str(t["income_zec"]))
+            pct = (Decimal(str(zec)) * 100 / whole) if whole else Decimal(0)
+        except ArithmeticError:
+            return ""
+        return f"{pct.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)}%"
+
+    plan_rows = "".join(
+        f'<tr><td>{e(p["plan"])}</td><td class="n" data-label="Paid invoices">{e(p["paid_invoices"])}</td>'
+        f'{_money_cell(p["income_zec"], p["income_kzt"], "Income")}'
+        f'<td class="n" data-label="Share of income">{e(share(p["income_zec"]))}</td></tr>'
+        for p in snap["by_plan"]) or \
+        '<tr class="empty"><td colspan="4">No paid invoices in this period.</td></tr>'
+
+    label = meta.get("label") or ""
+    meta_items = [("Period", _period_short(snap["period"])),
+                  ("Generated", _when(snap["generated_at"])),
+                  ("Link expires", _when(meta["expires_at"])),
+                  ("Views", f'<span class="num">{e(meta.get("views", 0))}</span>')]
+    if label:
+        meta_items.insert(0, ("Shared with", e(label)))
+    meta_html = "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in meta_items)
+
+    def stat(cls, name, zec, kzt):
+        return (f'<div class="stat{cls}"><p class="stat-label">{name}</p>'
+                f'<div class="stat-figure">{_fmt_zec(zec)}<span class="unit">ZEC</span></div>'
+                f'<div class="stat-sub tabular-nums">{_fmt_kzt(kzt)} KZT</div></div>')
+
+    months_n = len(snap["months"])
+    body = f"""<main class="wrap">
+<div class="head">
+<h1><span class="lead">{issuer}</span> <span class="cont">statement for {e(_period_phrase(snap["period"]))}</span></h1>
+<button class="print" type="button" onclick="window.print()">Print or save PDF</button>
+</div>
+<dl class="meta">{meta_html}</dl>
+
+<div class="stats" role="group" aria-label="Totals for the period">
+{stat(" net", "Net received", t["net_zec"], t["net_kzt"])}
+{stat("", "Income", t["income_zec"], t["income_kzt"])}
+{stat("", "Refunds sent", t["refunds_zec"], t["refunds_kzt"])}
+<div class="stat count"><p class="stat-label">Paid invoices</p>
+<div class="stat-figure">{e(t["paid_invoices"])}</div>
+<div class="stat-sub">across {months_n} month{"s" if months_n != 1 else ""}</div></div>
+</div>
+
+<section aria-labelledby="by-month">
+<h2 id="by-month">By month <span class="cont">ZEC settled, KZT reference below</span></h2>
+<div class="scroll"><table class="tabular-nums ledger">
+<colgroup><col class="c-name"><col class="c-n"><col><col><col></colgroup>
+<thead><tr><th scope="col">Month</th><th scope="col">Invoices</th><th scope="col">Income</th>
+<th scope="col">Refunds</th><th scope="col">Net</th></tr></thead>
+<tbody>{month_rows}</tbody>
+<tfoot><tr><td>Total</td><td data-label="Paid invoices">{e(t["paid_invoices"])}</td>
+{_money_cell(t["income_zec"], t["income_kzt"], "Income")}{_money_cell(t["refunds_zec"], t["refunds_kzt"], "Refunds")}
+{_money_cell(t["net_zec"], t["net_kzt"], "Net")}</tr></tfoot>
+</table></div>
+</section>
+
+<section aria-labelledby="by-plan">
+<h2 id="by-plan">By plan <span class="cont">income before refunds</span></h2>
+<div class="scroll"><table class="tabular-nums ledger">
+<colgroup><col class="c-name"><col class="c-n"><col><col class="c-wide"></colgroup>
+<thead><tr><th scope="col">Plan</th><th scope="col">Invoices</th><th scope="col">Income</th>
+<th scope="col">Share of income</th></tr></thead>
+<tbody>{plan_rows}</tbody>
+</table></div>
+</section>
+
+<section aria-labelledby="verification">
+<h2 id="verification">Verification <span class="cont">these figures are signed by Tumar</span></h2>
+<div class="verify">
+<p>The digest is a SHA-256 hash of the exact figures on this page. The signature is made with a key
+only the merchant's Tumar server holds, so the merchant can prove later that nothing was edited after it was shared.</p>
+<dl class="sig">
+<dt>Digest, SHA-256</dt><dd>{e(snap["digest"])}</dd>
+<dt>Signature, HMAC</dt><dd>{e(snap["signature"])}</dd>
+</dl>
+<p class="absent"><strong>Left out on purpose.</strong> Customer identities, wallet addresses, transaction ids
+and payment memos never reach this page. It holds aggregated totals only.</p>
+</div>
+</section>
+
+<footer>
+<p>{e(snap["note"])}</p>
+<p>Shared by {issuer} through Tumar, private subscriptions paid in shielded ZEC.</p>
+</footer>
+</main>"""
+    return _page(f"Read-only report shared by {issuer}", body)
+
+
+def _render_error(reason: str) -> str:
+    head, what, todo = _ERROR_PAGES.get(reason, ("This statement is not available.",
+                                                 "The link could not be opened.",
+                                                 "Ask the merchant for a new link."))
+    code = _STATUS.get(reason, 404)
+    body = f"""<main class="wrap"><div class="err">
+<h1>{_e(head)}</h1>
+<p>{_e(what)}</p>
+<p class="todo">{_e(todo)}</p>
+<p class="code">Error {code}. No figures are shown without a valid link.</p>
+</div></main>"""
+    return _page(_e(head), body)
 
 
 @router.get("/audit/{link_id}", include_in_schema=False)
@@ -362,8 +687,10 @@ def audit_page(link_id: str, k: str = "", format: str = "html", conn=Depends(get
         snap = open_link(conn, link_id, k)
     except AuditError as err:
         reason = str(err)
-        return PlainTextResponse(_MESSAGES.get(reason, "Not available."), status_code=_STATUS.get(reason, 404),
-                                 headers=_HEADERS)
+        status = _STATUS.get(reason, 404)
+        if format == "json":
+            return PlainTextResponse(_MESSAGES.get(reason, "Not available."), status_code=status, headers=_HEADERS)
+        return HTMLResponse(_render_error(reason), status_code=status, headers=_HEADERS)
     if format == "json":
         return JSONResponse(snap, headers=_HEADERS)
     return HTMLResponse(_render_html(snap, link_meta(conn, link_id)), headers=_HEADERS)

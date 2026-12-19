@@ -7,7 +7,7 @@ from pathlib import Path
 
 import qrcode
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
 
 from . import billing
@@ -36,6 +36,17 @@ def demo_page():
 def widget_js():
     return Response(_static("widget.js"), media_type="application/javascript",
                     headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/tumar-mark.svg", include_in_schema=False)
+def tumar_mark():
+    return Response(_static("tumar-mark.svg"), media_type="image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return RedirectResponse("/tumar-mark.svg", status_code=308)
 
 
 @router.get("/qr")

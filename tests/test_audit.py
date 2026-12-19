@@ -184,3 +184,32 @@ def test_router(env, monkeypatch):
     audit.revoke_link(conn, link_id)
     gone = client.get(audit.link_path(link_id, secret))
     assert gone.status_code == 410 and gone.headers["cache-control"] == "no-store"
+
+
+def test_statement_page_layout(env, monkeypatch):
+    conn, *_ = env
+    monkeypatch.setattr(deps, "_conn", conn)
+    app = FastAPI()
+    app.include_router(audit.router)
+    client = TestClient(app)
+    link_id, secret = audit.create_link(conn, JAN_01, MAR_01)
+
+    page = client.get(audit.link_path(link_id, secret)).text
+    assert "statement for January to February 2027" in page
+    assert 'class="tabular-nums ledger"' in page and "font-variant-numeric:tabular-nums" in page
+    assert "@media print" in page and "Verification" in page
+    assert "4\u202f500" in page  # KZT grouped for reading, JSON keeps plain integers
+
+    audit.revoke_link(conn, link_id)
+    gone = client.get(audit.link_path(link_id, secret))
+    assert gone.status_code == 410 and gone.headers["content-type"].startswith("text/html")
+    assert "Ask the merchant for a new link" in gone.text and "\u2014" not in gone.text
+    bad = client.get(f"/audit/{link_id}?k=wrong&format=json")
+    assert bad.status_code == 403 and bad.headers["content-type"].startswith("text/plain")
+
+
+def test_number_formatting():
+    assert audit._fmt_kzt(-1234567) == "<span>\u22121\u202f234\u202f567</span>"
+    assert audit._fmt_zec("0.03000000") == '<span>0.03<span class="tz">000000</span></span>'
+    assert audit._fmt_zec("0.19840030") == "<span>0.19840030</span>"
+    assert audit._fmt_zec("-0.50000000").startswith("<span>\u22120.50")

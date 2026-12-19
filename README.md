@@ -6,6 +6,11 @@ A *tumar* is a Kazakh amulet that protects whoever wears it. This one protects p
 
 A small online service in Kazakhstan that sells monthly plans through card processing ends up holding every customer's name, email, phone and card details, and keeps them for years. Tumar takes the other route. The customer picks a plan priced in tenge, pays from any shielded Zcash wallet by scanning a ZIP-321 QR code, and gets a random access token, and that token is the whole account. The merchant still has everything the business needs: income, active subscriptions, renewals, refunds and monthly books. It never learns who the customers are.
 
+| Paywall on a merchant site | Checkout panel | Accountant statement |
+| --- | --- | --- |
+| ![Zan Digest demo](docs/screenshots/demo-desktop-locked.png) | ![Checkout](docs/screenshots/demo-desktop-checkout-panel.png) | ![Statement](docs/screenshots/audit-statement-desktop.png) |
+| ![Merchant cabinet](docs/screenshots/app-merchant.png) | ![Customer](docs/screenshots/app-customer.png) | ![Accounting](docs/screenshots/app-accounting.png) |
+
 ## Features
 
 | | What it does | Where |
@@ -84,13 +89,17 @@ customer ── scans ZIP-321 QR ──▶ shielded tx, memo "Tumar TMR-…" ─
 SaaS backend ── POST /access {token} ──▶ active / grace / expired + renew_uri
 ```
 
+## Design
+
+Tumar's own surfaces (checkout panel, merchant cabinet, accountant statement) follow one design language: a quiet private-bank look with a night world for customers, a light world for merchants, a single indigo action colour and light type weights (`docs/design/mercury.md`, tokens in `static/tokens.css`). The accountant statement borrows ledger conventions from `docs/design/ramp.md`. The demo merchant, Zan Digest, is styled as a printed legal digest (`docs/design/svelte.md`) on purpose: the checkout is visibly a different brand embedded in someone else's site. Design references come from [awesome-design-md](https://github.com/VoltAgent/awesome-design-md).
+
 ## Tests
 
 ```bash
 pytest
 ```
 
-69 tests cover:
+72 tests cover:
 
 - ZIP-321 encoding, including the memo example from the spec, multi-payment URIs and rejection of a memo sent to a transparent address
 - reconciliation edge cases, renewals, grace and expiry, and dunning
@@ -118,6 +127,7 @@ See [SECURITY.md](SECURITY.md) for what is stored, what is deleted and the threa
 - [ZIP-321](https://zips.z.cash/zip-0321) payment request spec
 - [zingolib / zingo-cli](https://github.com/zingolabs/zingolib) for wallet sync and sending
 - CoinGecko public API for the ZEC/KZT rate
+- Design references: [awesome-design-md](https://github.com/VoltAgent/awesome-design-md) (Mercury, Ramp, Svelte)
 - Python libraries: Streamlit, FastAPI, pandas, qrcode, requests, cryptography, pytest
 
 ## Disclosure

@@ -30,6 +30,17 @@ def test_demo_page_and_widget(client):
     assert "tumar_token" in r.text
 
 
+def test_mark_and_favicon(client):
+    c, _ = client
+    r = c.get("/tumar-mark.svg")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+    assert r.text.lstrip().startswith("<svg")
+    r = c.get("/favicon.ico", follow_redirects=False)
+    assert r.status_code in (301, 302, 307, 308) and r.headers["location"] == "/tumar-mark.svg"
+    r = c.get("/favicon.ico")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+
+
 def test_qr(client):
     c, _ = client
     r = c.get("/qr", params={"data": "zcash:utest1abc?amount=0.02"})
@@ -82,6 +93,7 @@ def test_streamlit_merchant_pages_need_admin_key(tmp_path, monkeypatch):
     monkeypatch.setattr(deps, "_conn", db.connect(str(tmp_path / "st.db")))
     at = AppTest.from_file("../app.py", default_timeout=60).run()
     at.sidebar.radio[0].set_value("Merchant cabinet").run()
-    assert not at.exception and not any("Merchant cabinet" == h.value for h in at.header)
+    page = lambda: " ".join(m.value for m in at.markdown)
+    assert not at.exception and "Your subscribers" not in page() and "Enter the merchant key" in page()
     at.sidebar.text_input(key="admin_key").set_value("s3cret-key").run()
-    assert not at.exception and any("Merchant cabinet" == h.value for h in at.header)
+    assert not at.exception and "Your subscribers" in page()

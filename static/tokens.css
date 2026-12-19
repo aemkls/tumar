@@ -1,0 +1,34 @@
+/* Tumar design tokens. Source: docs/design/mercury.md (a quiet private-bank fintech language).
+   Two worlds (night for customers, light for the merchant), one indigo action colour,
+   light type weights, soft rounded cards, no shadows, no decorative gradients. */
+:root {
+  --t-primary: #5266eb;
+  --t-on-primary: #ffffff;
+  --t-periwinkle: #9cb4e8;
+  --t-canvas: #fbfcfd;
+  --t-surface: #ffffff;
+  --t-surface-tint: #fbfbff;
+  --t-lavender: #edecfb;
+  --t-night: #171721;
+  --t-night-raised: #1e1e2a;
+  --t-ink: #28253b;
+  --t-ink-2: #554e7b;
+  --t-on-dark: #ededf3;
+  --t-fog: #c3c3cc;
+  --t-slate: #70707d;
+  --t-hairline-light: rgba(112, 115, 147, 0.16);
+  --t-hairline-dark: rgba(237, 237, 243, 0.10);
+  --t-glass-dark: rgba(175, 178, 206, 0.2);
+  --t-tint-dark: rgba(156, 180, 232, 0.2);
+  --t-tint-light: rgba(82, 102, 235, 0.1);
+  --t-outline-light: rgba(112, 115, 147, 0.1);
+  --t-success: #2f9e6b;
+  --t-warning: #b7791f;
+  --t-danger: #c2414b;
+  --t-font: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --t-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --t-w-body: 360; --t-w-ui: 420; --t-w-head: 480; --t-w-eyebrow: 500;
+  --t-r-xs: 4px; --t-r-sm: 8px; --t-r-md: 12px; --t-r-lg: 16px; --t-r-xl: 32px; --t-r-pill: 40px;
+  --t-s-xs: 8px; --t-s-sm: 12px; --t-s-md: 16px; --t-s-lg: 20px; --t-s-xl: 24px; --t-s-xxl: 32px;
+  --t-s-huge: 40px; --t-s-section: 80px;
+}

@@ -1,9 +1,12 @@
+/* Tumar checkout widget. Self-contained: injects its own styles (Mercury night tokens inlined),
+   renders only with textContent / DOM APIs, never innerHTML with server data. */
 (function () {
   "use strict";
 
   var script = document.currentScript;
   var TOKEN_KEY = "tumar_token";
   var POLL_MS = 5000;
+  var DEFAULT_TTL_S = 60 * 60;
 
   function scriptOrigin() {
     try { return new URL(script.src, window.location.href).origin; } catch (e) { return window.location.origin; }
@@ -16,57 +19,141 @@
     title: (script && script.getAttribute("data-title")) || "Premium content"
   };
 
-  var state = { pollTimer: null, tickTimer: null, invoice: null };
+  var state = { pollTimer: null, tickTimer: null, flashTimer: null, invoice: null };
 
+  /* Tokens (from docs/design/mercury.md, night world):
+     night #171721, night-raised #1e1e2a, on-dark #ededf3, fog #c3c3cc, slate #70707d,
+     primary #5266eb, periwinkle #9cb4e8, glass rgba(175,178,206,.2), tint rgba(156,180,232,.2) */
   var CSS = [
-    ".tumar-locked:not(.tumar-unlocked){filter:blur(6px);user-select:none;pointer-events:none;opacity:.55;transition:filter .4s,opacity .4s}",
-    ".tumar-unlocked{filter:none;opacity:1;transition:filter .5s,opacity .5s}",
-    ".tumar-box{--tg:#d4a24c;--tg2:#f0c977;--tbg:#15130f;--tbg2:#1e1b15;--tfg:#f3ead8;--tmut:#a99d86;--tline:#3a3326;",
-    "font:14px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--tfg);background:linear-gradient(160deg,var(--tbg2),var(--tbg));",
-    "border:1px solid var(--tline);border-radius:16px;padding:22px;max-width:460px;margin:24px auto;box-shadow:0 18px 50px rgba(0,0,0,.35);box-sizing:border-box}",
-    ".tumar-box *{box-sizing:border-box}",
-    ".tumar-head{display:flex;align-items:center;gap:10px;margin-bottom:6px}",
-    ".tumar-mark{width:26px;height:26px;flex:none}",
-    ".tumar-title{font-weight:700;font-size:17px;letter-spacing:.2px}",
-    ".tumar-sub{color:var(--tmut);font-size:13px;margin:0 0 14px}",
-    ".tumar-plans{display:grid;gap:10px}",
-    ".tumar-plan{display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;cursor:pointer;",
-    "background:rgba(255,255,255,.03);color:var(--tfg);border:1px solid var(--tline);border-radius:12px;padding:12px 14px;font:inherit;transition:border-color .2s,background .2s}",
-    ".tumar-plan:hover{border-color:var(--tg);background:rgba(212,162,76,.08)}",
-    ".tumar-plan b{display:block;font-size:15px}",
-    ".tumar-plan small{color:var(--tmut)}",
-    ".tumar-price{color:var(--tg2);font-weight:700;white-space:nowrap}",
-    ".tumar-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;text-decoration:none;font:600 14px/1 inherit;font-family:inherit;",
-    "background:linear-gradient(180deg,var(--tg2),var(--tg));color:#1b1408;border:0;border-radius:10px;padding:11px 16px}",
-    ".tumar-btn:hover{filter:brightness(1.07)}",
-    ".tumar-btn[disabled]{opacity:.6;cursor:default}",
-    ".tumar-ghost{background:transparent;color:var(--tg2);border:1px solid var(--tline)}",
-    ".tumar-link{background:none;border:0;color:var(--tmut);text-decoration:underline;cursor:pointer;font:inherit;font-size:12px;padding:0}",
-    ".tumar-qr{display:block;width:200px;height:200px;margin:6px auto 12px;border-radius:12px;background:#fff;padding:6px}",
-    ".tumar-amount{text-align:center;font-size:22px;font-weight:800;color:var(--tg2)}",
-    ".tumar-kzt{text-align:center;color:var(--tmut);font-size:13px;margin-bottom:12px}",
-    ".tumar-row{display:flex;gap:8px;margin:8px 0}",
-    ".tumar-input{flex:1;min-width:0;background:#0f0d0a;color:var(--tfg);border:1px solid var(--tline);border-radius:8px;padding:9px 10px;font:12px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace}",
-    ".tumar-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:12px 0}",
-    ".tumar-warn{background:rgba(212,162,76,.1);border:1px solid rgba(212,162,76,.35);border-radius:10px;padding:10px 12px;font-size:12.5px;margin-top:12px}",
-    ".tumar-label{font-size:12px;color:var(--tmut);margin-top:10px}",
-    ".tumar-status{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--tmut);font-size:13px;margin-top:10px}",
-    ".tumar-dot{width:8px;height:8px;border-radius:50%;background:var(--tg);animation:tumar-pulse 1.4s infinite}",
-    "@keyframes tumar-pulse{0%,100%{opacity:.25}50%{opacity:1}}",
-    ".tumar-err{color:#ff9b8a;font-size:13px;margin-top:8px}",
-    ".tumar-sep{border:0;border-top:1px solid var(--tline);margin:16px 0 12px}",
-    ".tumar-badge{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;max-width:none;padding:12px 16px;margin:16px 0;border-radius:999px}",
-    ".tumar-badge .tumar-title{font-size:14px}",
-    ".tumar-pill{color:var(--tg2);font-weight:700}",
-    ".tumar-ok{width:56px;height:56px;margin:4px auto 10px;display:block}"
+    /* merchant content: a fading teaser while locked, full text once unlocked */
+    ".tumar-locked:not(.tumar-unlocked){position:relative;max-height:21em;overflow:hidden;user-select:none;pointer-events:none;",
+    "-webkit-mask-image:linear-gradient(to bottom,#000 40%,rgba(0,0,0,.25) 75%,transparent 100%);mask-image:linear-gradient(to bottom,#000 40%,rgba(0,0,0,.25) 75%,transparent 100%)}",
+    ".tumar-unlocked{max-height:none;-webkit-mask-image:none;mask-image:none}",
+
+    ".tumar-box{--tn:#171721;--tnr:#1e1e2a;--tfg:#ededf3;--tfog:#c3c3cc;--tsl:#70707d;--tpr:#5266eb;--tpw:#9cb4e8;",
+    "--tgl:rgba(175,178,206,.2);--tglb:rgba(175,178,206,.36);--ttn:rgba(156,180,232,.2);--thl:rgba(237,237,243,.1);",
+    "--tf:'Inter',system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;--tm:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;",
+    "all:initial;display:block;box-sizing:border-box;font-family:var(--tf);font-size:14px;line-height:1.4;font-weight:360;color:var(--tfg);",
+    "background:var(--tn);border-radius:16px;padding:28px;max-width:440px;margin:0 auto;text-align:left;",
+    "-webkit-font-smoothing:antialiased;font-feature-settings:'cv11','ss01';font-variant-numeric:tabular-nums}",
+    ".tumar-box *,.tumar-box *::before,.tumar-box *::after{box-sizing:border-box;font-family:var(--tf)}",
+    ".tumar-box :focus-visible{outline:2px solid var(--tpw);outline-offset:2px}",
+
+    /* header */
+    ".tumar-head{display:flex;align-items:center;gap:12px;min-height:32px}",
+    ".tumar-mark{width:22px;height:22px;flex:none;color:var(--tfg)}",
+    ".tumar-title{flex:1;min-width:0;font-size:17px;font-weight:480;letter-spacing:.17px;line-height:1.25;margin:0}",
+    ".tumar-sub{color:var(--tfog);font-size:14px;line-height:1.45;margin:8px 0 0}",
+
+    /* pills: one solid indigo, everything else translucent */
+    ".tumar-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 20px;border:0;margin:0;",
+    "border-radius:32px;font-family:var(--tf);font-size:15px;font-weight:420;line-height:1;letter-spacing:0;white-space:nowrap;",
+    "text-decoration:none;cursor:pointer;background:var(--tpr);color:#fff;transition:background-color .15s,opacity .15s}",
+    ".tumar-btn:hover{background:#4558dc}",
+    ".tumar-btn[disabled]{opacity:.55;cursor:default}",
+    ".tumar-glass{background:var(--tgl);color:var(--tfg);box-shadow:inset 0 0 0 1px var(--tglb);border-radius:40px}",
+    ".tumar-glass:hover{background:rgba(175,178,206,.28)}",
+    ".tumar-tint{background:var(--ttn);color:var(--tfg);border-radius:40px}",
+    ".tumar-tint:hover{background:rgba(156,180,232,.28)}",
+    ".tumar-sm{height:32px;padding:0 14px;font-size:13px;letter-spacing:.07px}",
+    ".tumar-wide{width:100%}",
+    ".tumar-link{all:unset;cursor:pointer;color:var(--tfog);font-family:var(--tf);font-size:13px;font-weight:420;",
+    "text-decoration:underline;text-decoration-color:var(--tsl);text-underline-offset:3px}",
+    ".tumar-link:hover{color:var(--tfg)}",
+
+    /* plan chooser */
+    ".tumar-chips{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;border:0}",
+    ".tumar-chip{all:unset;box-sizing:border-box;cursor:pointer;height:36px;padding:0 16px;border-radius:40px;display:inline-flex;align-items:center;",
+    "font-family:var(--tf);font-size:14px;font-weight:420;color:var(--tfog);background:transparent;box-shadow:inset 0 0 0 1px var(--thl);transition:background-color .15s,color .15s}",
+    ".tumar-chip:hover{color:var(--tfg);background:rgba(175,178,206,.1)}",
+    ".tumar-chip[aria-checked=true]{color:var(--tfg);background:var(--ttn);box-shadow:inset 0 0 0 1px rgba(156,180,232,.45)}",
+    ".tumar-chip:focus-visible{outline:2px solid var(--tpw);outline-offset:2px}",
+    ".tumar-price{margin:24px 0 0}",
+    ".tumar-stat{display:block;font-size:44px;font-weight:420;line-height:1.05;letter-spacing:.2px;color:var(--tfg)}",
+    ".tumar-stat small{font-size:.5em;font-weight:360;color:var(--tfog);margin-left:6px;letter-spacing:.2px}",
+    ".tumar-cap{display:block;margin-top:8px;color:var(--tfog);font-size:13px;line-height:1.45}",
+    ".tumar-cta{margin-top:20px}",
+
+    /* checkout */
+    ".tumar-pay{display:grid;grid-template-columns:148px minmax(0,1fr);gap:20px;align-items:center;margin-top:24px}",
+    ".tumar-qrtile{background:#fff;border-radius:12px;padding:8px;width:148px;height:148px}",
+    ".tumar-qr{display:block;width:132px;height:132px;image-rendering:pixelated}",
+    ".tumar-amount{display:block;white-space:nowrap;font-size:22px;font-weight:420;line-height:1.1;letter-spacing:.2px;word-break:break-word}",
+    ".tumar-amount small{font-size:15px;font-weight:360;color:var(--tfog);margin-left:4px}",
+    ".tumar-kzt{display:block;margin-top:6px;color:var(--tfog);font-size:13px}",
+    ".tumar-status{display:flex;align-items:center;gap:8px;margin-top:18px;font-size:14px;font-weight:420}",
+    ".tumar-dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--tfog)}",
+    ".tumar-dot.is-wait{animation:tumar-pulse 1.6s ease-in-out infinite}",
+    ".tumar-dot.is-confirm{background:var(--tpw);animation:tumar-pulse .9s ease-in-out infinite}",
+    ".tumar-dot.is-paid{background:#7fcfa4}",
+    ".tumar-dot.is-off{background:var(--tsl)}",
+    "@keyframes tumar-pulse{0%,100%{opacity:.3}50%{opacity:1}}",
+    ".tumar-track{height:2px;border-radius:2px;background:var(--thl);margin-top:14px;margin-bottom:4px;overflow:hidden}",
+    ".tumar-fill{height:100%;width:100%;background:var(--tpw);transform-origin:left center;transition:transform 1s linear}",
+    ".tumar-time{display:block;margin-top:4px;color:var(--tsl);font-size:12px;letter-spacing:.24px}",
+    ".tumar-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:24px}",
+    ".tumar-hint{color:var(--tfog);font-size:13px;line-height:1.45;margin:12px 0 0}",
+
+    /* token block */
+    ".tumar-keep{background:var(--tnr);border-radius:12px;padding:16px;margin-top:24px}",
+    ".tumar-keep b{display:block;font-weight:480;font-size:14px;color:var(--tfg)}",
+    ".tumar-keep p{margin:4px 0 0;color:var(--tfog);font-size:13px;line-height:1.45}",
+    ".tumar-row{display:flex;gap:8px;margin-top:12px;align-items:center}",
+    ".tumar-input{all:unset;box-sizing:border-box;flex:1;min-width:0;height:36px;padding:0 14px;border-radius:32px;",
+    "background:rgba(0,0,0,.28);box-shadow:inset 0 0 0 1px var(--thl);color:var(--tfg);font:12px/36px var(--tm);",
+    "white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+    ".tumar-input::placeholder{color:var(--tsl);font-family:var(--tf);font-size:13px}",
+    ".tumar-input:focus{box-shadow:inset 0 0 0 1px var(--tpw)}",
+
+    /* restore + footer */
+    ".tumar-sep{height:1px;background:var(--thl);border:0;margin:24px 0 0}",
+    ".tumar-restore{margin-top:16px}",
+    ".tumar-restore summary{cursor:pointer;list-style:none;color:var(--tfog);font-size:13px;font-weight:420;display:inline-flex;align-items:center;gap:8px}",
+    ".tumar-restore summary::-webkit-details-marker{display:none}",
+    ".tumar-restore summary::before{content:'';width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s}",
+    ".tumar-restore[open] summary::before{transform:rotate(45deg)}",
+    ".tumar-restore summary:hover{color:var(--tfg)}",
+    ".tumar-foot{display:flex;align-items:center;gap:8px;margin-top:20px;color:var(--tsl);font-size:12px;letter-spacing:.24px}",
+    ".tumar-foot .tumar-mark{width:13px;height:13px;color:var(--tsl)}",
+    ".tumar-err{color:#f0a9b0;font-size:13px;line-height:1.45;margin-top:10px}",
+    ".tumar-err:empty{display:none}",
+
+    /* paid moment */
+    ".tumar-done{text-align:center;padding:12px 0 4px}",
+    ".tumar-ok{width:48px;height:48px;display:block;margin:0 auto 16px;color:var(--tfg)}",
+    ".tumar-done .tumar-amount{font-size:28px;white-space:normal}",
+    ".tumar-done .tumar-status{justify-content:center;margin-top:10px}",
+
+    /* subscribed bar */
+    ".tumar-badge{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:14px 16px 14px 20px;max-width:none}",
+    ".tumar-badge .tumar-head{flex:1;min-width:200px}",
+    ".tumar-badge .tumar-title{font-size:15px}",
+    ".tumar-meta{display:block;color:var(--tfog);font-size:13px;font-weight:360;margin-top:2px;letter-spacing:0}",
+    ".tumar-badge .tumar-actions{margin:0}",
+
+    "@media (max-width:420px){.tumar-box{padding:20px;border-radius:14px}.tumar-pay{grid-template-columns:1fr;justify-items:center;text-align:center;gap:20px}",
+    ".tumar-pay .tumar-qrtile{width:196px;height:196px}.tumar-pay .tumar-qr{width:180px;height:180px}.tumar-pay .tumar-status{justify-content:center}.tumar-pay>div:last-child{width:100%}.tumar-stat{font-size:38px}",
+    ".tumar-actions .tumar-btn{flex:1 1 auto}}",
+    "@media (prefers-reduced-motion:reduce){.tumar-box *{animation:none!important;transition:none!important}.tumar-dot.is-wait,.tumar-dot.is-confirm{opacity:1}}"
   ].join("");
 
   function injectCss() {
-    if (document.getElementById("tumar-style")) return;
-    var s = document.createElement("style");
-    s.id = "tumar-style";
-    s.textContent = CSS;
-    document.head.appendChild(s);
+    if (!document.getElementById("tumar-style")) {
+      var s = document.createElement("style");
+      s.id = "tumar-style";
+      s.textContent = CSS;
+      document.head.appendChild(s);
+    }
+    var hasInter = Array.prototype.some.call(document.querySelectorAll("link[href]"), function (l) {
+      return /family=Inter[:&]/.test(l.getAttribute("href") || "");
+    });
+    if (!hasInter && !document.getElementById("tumar-font")) {
+      var l = document.createElement("link");
+      l.id = "tumar-font";
+      l.rel = "stylesheet";
+      l.href = "https://fonts.googleapis.com/css2?family=Inter:wght@300..600&display=swap";
+      document.head.appendChild(l);
+    }
   }
 
   function el(tag, cls, text) {
@@ -76,34 +163,42 @@
     return n;
   }
 
-  function svg(markup) {
-    var t = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  function button(text, cls, onClick) {
+    var b = el("button", "tumar-btn" + (cls ? " " + cls : ""), text);
+    b.type = "button";
+    if (onClick) b.addEventListener("click", onClick);
+    return b;
+  }
+
+  var SVGNS = "http://www.w3.org/2000/svg";
+  function svg(parts, cls) {
+    var t = document.createElementNS(SVGNS, "svg");
     t.setAttribute("viewBox", "0 0 32 32");
-    t.setAttribute("class", "tumar-mark");
-    var parts = markup;
+    t.setAttribute("fill", "none");
+    t.setAttribute("aria-hidden", "true");
+    t.setAttribute("class", cls || "tumar-mark");
     parts.forEach(function (p) {
-      var n = document.createElementNS("http://www.w3.org/2000/svg", p[0]);
+      var n = document.createElementNS(SVGNS, p[0]);
       Object.keys(p[1]).forEach(function (k) { n.setAttribute(k, p[1][k]); });
       t.appendChild(n);
     });
     return t;
   }
 
+  /* the Tumar mark, same paths as static/tumar-mark.svg */
   function amulet() {
     return svg([
-      ["path", { d: "M16 3 L28 25 H4 Z", fill: "none", stroke: "#d4a24c", "stroke-width": "2.2", "stroke-linejoin": "round" }],
-      ["path", { d: "M16 10 L22 21 H10 Z", fill: "#d4a24c" }],
-      ["circle", { cx: "16", cy: "28.5", r: "1.8", fill: "#f0c977" }]
+      ["path", { d: "M16 3 L29 27 H3 Z", stroke: "currentColor", "stroke-width": "2.2", "stroke-linejoin": "round" }],
+      ["path", { d: "M16 11 L23 24 H9 Z", fill: "currentColor" }],
+      ["path", { d: "M16 3 V0.5", stroke: "currentColor", "stroke-width": "2.2", "stroke-linecap": "round" }]
     ]);
   }
 
   function checkmark() {
-    var s = svg([
-      ["circle", { cx: "16", cy: "16", r: "14", fill: "none", stroke: "#d4a24c", "stroke-width": "2" }],
-      ["path", { d: "M10 16.5 L14.5 21 L22.5 12", fill: "none", stroke: "#f0c977", "stroke-width": "2.6", "stroke-linecap": "round", "stroke-linejoin": "round" }]
-    ]);
-    s.setAttribute("class", "tumar-ok");
-    return s;
+    return svg([
+      ["circle", { cx: "16", cy: "16", r: "14.5", stroke: "currentColor", "stroke-width": "1.2", opacity: ".5" }],
+      ["path", { d: "M10.5 16.5 L14.5 20.5 L21.5 12.5", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round" }]
+    ], "tumar-ok");
   }
 
   function api(method, path, body) {
@@ -115,7 +210,7 @@
     return fetch(cfg.api + path, opts).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (data) {
         if (!r.ok) {
-          var err = new Error((data && data.detail) || ("HTTP " + r.status));
+          var err = new Error((data && typeof data.detail === "string" && data.detail) || ("HTTP " + r.status));
           err.status = r.status;
           throw err;
         }
@@ -128,16 +223,23 @@
   function setToken(t) { try { localStorage.setItem(TOKEN_KEY, t); } catch (e) {} }
   function clearToken() { try { localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
 
-  function zec(zat) {
-    var s = (Number(zat) / 1e8).toFixed(8).replace(/0+$/, "").replace(/\.$/, "");
-    return s + " ZEC";
+  function zecNum(zat) {
+    return (Number(zat) / 1e8).toFixed(8).replace(/0+$/, "").replace(/\.$/, "");
   }
+  function zec(zat) { return zecNum(zat) + " ZEC"; }
 
   function kzt(v) {
     return Math.round(Number(v)).toLocaleString("ru-RU") + " \u20B8";
   }
 
   function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
+
+  /* "1 234 ₸" with the currency sign set smaller, built with DOM nodes only */
+  function stat(cls, value, unit) {
+    var s = el("span", cls, value);
+    s.appendChild(el("small", null, unit));
+    return s;
+  }
 
   var root, lockedSelector;
 
@@ -151,25 +253,61 @@
   function stopTimers() {
     if (state.pollTimer) clearInterval(state.pollTimer);
     if (state.tickTimer) clearInterval(state.tickTimer);
-    state.pollTimer = state.tickTimer = null;
+    if (state.flashTimer) clearTimeout(state.flashTimer);
+    state.pollTimer = state.tickTimer = state.flashTimer = null;
   }
 
-  function render(children, extraCls) {
+  function footer() {
+    var f = el("div", "tumar-foot");
+    f.appendChild(amulet());
+    f.appendChild(el("span", null, "Secured by Tumar \u00B7 shielded ZEC"));
+    return f;
+  }
+
+  function render(children, extraCls, noFooter) {
     root.textContent = "";
     var box = el("div", "tumar-box" + (extraCls ? " " + extraCls : ""));
+    box.setAttribute("role", "region");
+    box.setAttribute("aria-label", "Tumar checkout");
     children.forEach(function (c) { if (c) box.appendChild(c); });
+    if (!noFooter) box.appendChild(footer());
     root.appendChild(box);
     return box;
   }
 
-  function header(title, sub) {
+  function header(title, sub, aside) {
     var frag = document.createDocumentFragment();
     var h = el("div", "tumar-head");
     h.appendChild(amulet());
-    h.appendChild(el("div", "tumar-title", title));
+    var ht = el("div", "tumar-title", title);
+    ht.setAttribute("role", "heading");
+    ht.setAttribute("aria-level", "2");
+    h.appendChild(ht);
+    if (aside) h.appendChild(aside);
     frag.appendChild(h);
     if (sub) frag.appendChild(el("p", "tumar-sub", sub));
     return frag;
+  }
+
+  function copyText(value, input) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(value).catch(function () {
+        if (input) { input.select(); document.execCommand("copy"); }
+      });
+    }
+    if (input) { input.select(); document.execCommand("copy"); }
+    return Promise.resolve();
+  }
+
+  function copyButton(value, label, cls, input) {
+    var b = button(label, cls);
+    b.addEventListener("click", function () {
+      copyText(value, input).then(function () {
+        b.textContent = "Copied";
+        setTimeout(function () { b.textContent = label; }, 1500);
+      });
+    });
+    return b;
   }
 
   function copyRow(value, label) {
@@ -179,40 +317,30 @@
     input.value = value;
     input.setAttribute("aria-label", label);
     input.addEventListener("focus", function () { input.select(); });
-    var btn = el("button", "tumar-btn tumar-ghost", "Copy");
-    btn.type = "button";
-    btn.addEventListener("click", function () {
-      var done = function () { btn.textContent = "Copied"; setTimeout(function () { btn.textContent = "Copy"; }, 1500); };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(value).then(done, function () { input.select(); document.execCommand("copy"); done(); });
-      } else {
-        input.select(); document.execCommand("copy"); done();
-      }
-    });
     row.appendChild(input);
-    row.appendChild(btn);
+    row.appendChild(copyButton(value, "Copy", "tumar-glass tumar-sm", input));
     return row;
   }
 
-  function walletLink(uri, text, ghost) {
-    var a = el("a", "tumar-btn" + (ghost ? " tumar-ghost" : ""), text);
+  function walletLink(uri, text, cls) {
+    var a = el("a", "tumar-btn" + (cls ? " " + cls : ""), text);
     if (/^zcash:/.test(uri)) a.href = uri;
     a.rel = "noopener";
     return a;
   }
 
   function tokenForm() {
-    var wrap = el("div");
-    wrap.appendChild(el("hr", "tumar-sep"));
-    wrap.appendChild(el("div", "tumar-label", "I already have a token"));
+    var d = el("details", "tumar-restore");
+    d.appendChild(el("summary", null, "I already have an access token"));
     var row = el("div", "tumar-row");
     var input = el("input", "tumar-input");
     input.placeholder = "Paste your access token";
     input.autocomplete = "off";
-    var btn = el("button", "tumar-btn tumar-ghost", "Restore");
-    btn.type = "button";
+    input.spellcheck = false;
+    input.setAttribute("aria-label", "Access token");
+    var btn = button("Restore", "tumar-glass tumar-sm");
     var err = el("div", "tumar-err");
-    btn.addEventListener("click", function () {
+    function go() {
       var t = input.value.trim();
       if (!t) return;
       btn.disabled = true;
@@ -220,56 +348,89 @@
         setToken(t);
         handleAccess(a);
       }).catch(function (e) {
-        err.textContent = e.status === 404 ? "This token is not known here." : e.message;
+        err.textContent = e.status === 404 ? "This token is not known here. Check that you copied all of it." : e.message;
       }).then(function () { btn.disabled = false; });
-    });
+    }
+    btn.addEventListener("click", go);
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") go(); });
     row.appendChild(input);
     row.appendChild(btn);
-    wrap.appendChild(row);
-    wrap.appendChild(err);
+    d.appendChild(row);
+    d.appendChild(err);
+    var wrap = document.createDocumentFragment();
+    wrap.appendChild(el("hr", "tumar-sep"));
+    wrap.appendChild(d);
     return wrap;
   }
 
   function showError(msg) {
-    render([header(cfg.title), el("div", "tumar-err", msg), retryButton()]);
-  }
-
-  function retryButton() {
-    var b = el("button", "tumar-btn tumar-ghost", "Try again");
-    b.type = "button";
-    b.addEventListener("click", start);
-    var w = el("div", "tumar-actions");
-    w.appendChild(b);
-    return w;
+    var acts = el("div", "tumar-actions");
+    acts.appendChild(button("Try again", "tumar-glass", start));
+    render([header(cfg.title), el("div", "tumar-err", msg), acts]);
   }
 
   function showPlans() {
     stopTimers();
     lock();
-    var list = el("div", "tumar-plans");
+    var chips = el("div", "tumar-chips");
+    chips.setAttribute("role", "radiogroup");
+    chips.setAttribute("aria-label", "Plan");
+    var price = el("div", "tumar-price");
+    var cta = button("Continue to payment", "tumar-wide tumar-cta");
+    cta.disabled = true;
     var err = el("div", "tumar-err");
-    render([header(cfg.title, "Subscribe with shielded ZEC. No account, no email, no card. Your payment is private."), list, err, tokenForm()]);
-    list.appendChild(el("div", "tumar-sub", "Loading plans..."));
+    var selected = null;
+
+    render([header(cfg.title, "Pay in shielded ZEC. No account, email or card."),
+      chips, price, cta, err, tokenForm()]);
+    price.appendChild(el("span", "tumar-cap", "Loading plans\u2026"));
+
+    function choose(p, chip) {
+      selected = p;
+      Array.prototype.forEach.call(chips.children, function (c) {
+        c.setAttribute("aria-checked", c === chip ? "true" : "false");
+        c.tabIndex = c === chip ? 0 : -1;
+      });
+      price.textContent = "";
+      price.appendChild(stat("tumar-stat", Math.round(Number(p.price_kzt)).toLocaleString("ru-RU"), "\u20B8"));
+      price.appendChild(el("span", "tumar-cap",
+        "for " + plural(Number(p.period_days), "day", "days") + ". Charged in ZEC at today\u2019s rate, shown on the next step."));
+      cta.disabled = false;
+      cta.textContent = "Continue with " + p.name;
+    }
+
+    cta.addEventListener("click", function () { if (selected) subscribe(selected, cta, err); });
+
     api("GET", "/plans").then(function (plans) {
-      list.textContent = "";
+      price.textContent = "";
       if (cfg.plan) {
         var only = plans.filter(function (p) { return String(p.id) === String(cfg.plan); });
         if (only.length) plans = only;
       }
-      if (!plans.length) { list.appendChild(el("div", "tumar-sub", "No plans available yet.")); return; }
-      plans.forEach(function (p) {
-        var b = el("button", "tumar-plan");
-        b.type = "button";
-        var left = el("span");
-        left.appendChild(el("b", null, p.name));
-        left.appendChild(el("small", null, "every " + plural(Number(p.period_days), "day", "days")));
-        b.appendChild(left);
-        b.appendChild(el("span", "tumar-price", kzt(p.price_kzt)));
-        b.addEventListener("click", function () { subscribe(p, b, err); });
-        list.appendChild(b);
+      if (!plans.length) { price.appendChild(el("span", "tumar-cap", "No plans are available yet.")); return; }
+      var chipEls = plans.map(function (p) {
+        var c = el("button", "tumar-chip", p.name);
+        c.type = "button";
+        c.setAttribute("role", "radio");
+        c.addEventListener("click", function () { choose(p, c); });
+        chips.appendChild(c);
+        return c;
       });
+      chips.addEventListener("keydown", function (e) {
+        var i = chipEls.indexOf(document.activeElement);
+        if (i < 0) return;
+        var d = (e.key === "ArrowRight" || e.key === "ArrowDown") ? 1 : (e.key === "ArrowLeft" || e.key === "ArrowUp") ? -1 : 0;
+        if (!d) return;
+        e.preventDefault();
+        var n = (i + d + chipEls.length) % chipEls.length;
+        chipEls[n].focus();
+        chipEls[n].click();
+      });
+      if (plans.length === 1) chips.style.display = "none";
+      var mid = plans.length > 2 ? 1 : 0;
+      choose(plans[mid], chipEls[mid]);
     }).catch(function (e) {
-      list.textContent = "";
+      price.textContent = "";
       err.textContent = "Could not load plans: " + e.message;
     });
   }
@@ -285,97 +446,116 @@
     });
   }
 
-  function countdown(expiresAt, node) {
+  function countdown(expiresAt, fill, label) {
+    var first = Math.max(1, expiresAt - Date.now() / 1000);
+    var total = first <= DEFAULT_TTL_S ? DEFAULT_TTL_S : first;
     function tick() {
       var s = Math.max(0, Math.floor(expiresAt - Date.now() / 1000));
-      var m = Math.floor(s / 60), r = s % 60;
-      node.textContent = s > 0 ? "Invoice expires in " + m + ":" + (r < 10 ? "0" : "") + r : "Invoice expired";
+      var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+      var mm = (h ? (m < 10 ? "0" : "") : "") + m;
+      label.textContent = s > 0 ? "Invoice expires in " + (h ? h + ":" : "") + mm + ":" + (r < 10 ? "0" : "") + r : "Invoice expired";
+      fill.style.transform = "scaleX(" + Math.min(1, s / total).toFixed(4) + ")";
     }
     tick();
     state.tickTimer = setInterval(tick, 1000);
+  }
+
+  function setStatus(dot, text, kind, msg) {
+    dot.className = "tumar-dot is-" + kind;
+    text.textContent = msg;
   }
 
   function showCheckout(co, token, planName) {
     stopTimers();
     lock();
     state.invoice = co.invoice_code;
-    var nodes = [header(planName ? "Pay for " + planName : "Complete your payment", "Scan with a Zcash wallet (Zashi, Ywallet, Zingo). The memo is already filled in.")];
 
+    var change = button("Change plan", "tumar-glass tumar-sm", function () { clearToken(); showPlans(); });
+    var nodes = [header(planName ? "Pay for " + planName : "Complete your payment", null, change)];
+
+    var pay = el("div", "tumar-pay");
+    var tile = el("div", "tumar-qrtile");
     var img = el("img", "tumar-qr");
     img.alt = "Zcash payment QR code";
+    img.width = 132; img.height = 132;
     img.src = cfg.api + "/qr?data=" + encodeURIComponent(co.uri);
-    nodes.push(img);
-    if (co.amount_zat) nodes.push(el("div", "tumar-amount", zec(co.amount_zat)));
-    if (co.price_kzt) nodes.push(el("div", "tumar-kzt", "\u2248 " + kzt(co.price_kzt) + (co.rate_kzt ? " at " + kzt(co.rate_kzt) + " / ZEC" : "")));
+    tile.appendChild(img);
+    pay.appendChild(tile);
+
+    var info = el("div");
+    if (co.amount_zat) info.appendChild(stat("tumar-amount", zecNum(co.amount_zat), "ZEC"));
+    if (co.price_kzt) info.appendChild(el("span", "tumar-kzt", "\u2248 " + kzt(co.price_kzt)));
+    if (co.rate_kzt) info.appendChild(el("span", "tumar-time", "at " + kzt(co.rate_kzt) + " per ZEC"));
+    var status = el("div", "tumar-status");
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    var dot = el("span", "tumar-dot is-wait");
+    var statusText = el("span", null, "Waiting for payment");
+    status.appendChild(dot);
+    status.appendChild(statusText);
+    info.appendChild(status);
+    var track = el("div", "tumar-track");
+    var fill = el("div", "tumar-fill");
+    track.appendChild(fill);
+    var expiry = el("span", "tumar-time");
+    if (co.expires_at) { info.appendChild(track); info.appendChild(expiry); }
+    pay.appendChild(info);
+    nodes.push(pay);
 
     var actions = el("div", "tumar-actions");
     actions.appendChild(walletLink(co.uri, "Open in wallet"));
+    actions.appendChild(copyButton(co.uri, "Copy payment link", "tumar-glass"));
     nodes.push(actions);
-    nodes.push(el("div", "tumar-label", "Payment link"));
-    nodes.push(copyRow(co.uri, "Payment link"));
+    nodes.push(el("p", "tumar-hint", "Scan with Zashi, Ywallet or Zingo. The memo is already filled in, so the payment finds this invoice on its own."));
 
     if (token && co.token) {
-      var warn = el("div", "tumar-warn");
-      warn.appendChild(el("b", null, "Save your access token. "));
-      warn.appendChild(document.createTextNode("It is the only key to this subscription. There is no account to recover it from."));
-      nodes.push(warn);
-      nodes.push(copyRow(token, "Access token"));
+      var keep = el("div", "tumar-keep");
+      keep.appendChild(el("b", null, "Save your access token"));
+      keep.appendChild(el("p", null, "It is the only key to this subscription. There is no account to recover it from."));
+      keep.appendChild(copyRow(token, "Access token"));
+      nodes.push(keep);
     }
 
-    var status = el("div", "tumar-status");
-    status.appendChild(el("span", "tumar-dot"));
-    var statusText = el("span", null, "Waiting for payment...");
-    status.appendChild(statusText);
-    nodes.push(status);
-    var expiry = el("div", "tumar-kzt");
-    nodes.push(expiry);
     var err = el("div", "tumar-err");
     nodes.push(err);
 
     if (cfg.demo) {
-      var sim = el("button", "tumar-btn tumar-ghost", "Demo: simulate payment");
-      sim.type = "button";
+      var sim = button("Simulate payment (demo)", "tumar-tint tumar-sm");
       sim.addEventListener("click", function () {
         sim.disabled = true;
+        setStatus(dot, statusText, "confirm", "Confirming");
         api("POST", "/demo/simulate", { invoice_code: co.invoice_code }).then(function () {
           poll();
         }).catch(function (e) {
+          setStatus(dot, statusText, "wait", "Waiting for payment");
           if (e.status === 404) sim.style.display = "none";
           else { err.textContent = e.message; sim.disabled = false; }
         });
       });
       var w = el("div", "tumar-actions");
+      w.style.marginTop = "16px";
       w.appendChild(sim);
       nodes.push(w);
     }
 
-    var cancel = el("button", "tumar-link", "Choose another plan");
-    cancel.type = "button";
-    cancel.addEventListener("click", function () { clearToken(); showPlans(); });
-    var cw = el("div", "tumar-actions");
-    cw.appendChild(cancel);
-    nodes.push(cw);
-
     render(nodes);
-    if (co.expires_at) countdown(co.expires_at, expiry);
+    if (co.expires_at) countdown(co.expires_at, fill, expiry);
 
     function poll() {
       api("GET", "/invoices/" + encodeURIComponent(co.invoice_code)).then(function (inv) {
         if (inv.status === "paid") {
           stopTimers();
+          setStatus(dot, statusText, "paid", "Paid");
           var t = getToken();
           if (t) api("POST", "/access", { token: t }).then(function (a) { handleAccess(a, true); }).catch(start);
           else start();
         } else if (inv.status === "underpaid") {
-          statusText.textContent = "Received " + zec(inv.received_zat) + " of " + zec(inv.amount_zat) + ". Send the rest with the same memo.";
+          setStatus(dot, statusText, "confirm", "Received " + zec(inv.received_zat) + " of " + zec(inv.amount_zat) + ". Send the rest with the same memo.");
         } else if (inv.status === "expired") {
           stopTimers();
-          statusText.textContent = "This invoice expired.";
-          var again = el("button", "tumar-btn", "Get a new invoice");
-          again.type = "button";
-          again.addEventListener("click", function () { renew(err); });
+          setStatus(dot, statusText, "off", "This invoice expired");
           actions.textContent = "";
-          actions.appendChild(again);
+          actions.appendChild(button("Get a new invoice", null, function () { renew(err); }));
         }
       }).catch(function (e) { err.textContent = e.message; });
     }
@@ -393,36 +573,38 @@
     stopTimers();
     unlock();
     if (justPaid) {
-      var box = render([checkmark(), el("div", "tumar-amount", "Unlocked"), el("div", "tumar-kzt", "Payment confirmed. Enjoy " + (a.plan || "your plan") + ".")]);
-      box.style.textAlign = "center";
-      setTimeout(function () { showUnlocked(a, false); }, 2200);
+      var done = el("div", "tumar-done");
+      done.setAttribute("role", "status");
+      done.appendChild(checkmark());
+      done.appendChild(el("span", "tumar-amount", "Paid"));
+      var st = el("div", "tumar-status");
+      st.appendChild(el("span", "tumar-dot is-paid"));
+      st.appendChild(el("span", null, (a.plan || "Your plan") + " is open. The full text is below."));
+      done.appendChild(st);
+      render([done]);
+      state.flashTimer = setTimeout(function () { showUnlocked(a, false); }, 2600);
       return;
     }
     var left = el("div", "tumar-head");
     left.appendChild(amulet());
-    var label = el("span", "tumar-title");
+    var label = el("div", "tumar-title");
+    var meta;
     if (a.state === "grace") {
-      label.appendChild(document.createTextNode("Payment overdue \u00B7 "));
-      label.appendChild(el("span", "tumar-pill", "grace period"));
+      label.appendChild(document.createTextNode("Payment overdue"));
+      meta = "Grace period. Renew to keep " + (a.plan || "your plan") + " open.";
     } else {
-      label.appendChild(document.createTextNode("Subscribed \u00B7 "));
-      label.appendChild(el("span", "tumar-pill", plural(Number(a.days_left) || 0, "day", "days") + " left"));
+      label.appendChild(document.createTextNode("Subscribed to " + (a.plan || "your plan")));
+      meta = plural(Number(a.days_left) || 0, "day", "days") + " left, paid in shielded ZEC";
     }
+    label.appendChild(el("span", "tumar-meta", meta));
     left.appendChild(label);
     var right = el("div", "tumar-actions");
-    right.style.margin = "0";
     if ((a.renew_soon || a.state === "grace") && a.renew_uri) {
-      right.appendChild(walletLink(a.renew_uri, "Renew"));
-      var qrBtn = el("button", "tumar-btn tumar-ghost", "Renew with QR");
-      qrBtn.type = "button";
-      qrBtn.addEventListener("click", function () { renew(null); });
-      right.appendChild(qrBtn);
+      right.appendChild(walletLink(a.renew_uri, "Renew", "tumar-sm"));
+      right.appendChild(button("Renew with QR", "tumar-glass tumar-sm", function () { renew(null); }));
     }
-    var out = el("button", "tumar-link", "Forget token");
-    out.type = "button";
-    out.addEventListener("click", function () { clearToken(); showPlans(); });
-    right.appendChild(out);
-    render([left, right], "tumar-badge");
+    right.appendChild(button("Forget token", "tumar-glass tumar-sm", function () { clearToken(); showPlans(); }));
+    render([left, right], "tumar-badge", true);
   }
 
   function handleAccess(a, justPaid) {
@@ -437,25 +619,16 @@
       lock();
       var err = el("div", "tumar-err");
       var acts = el("div", "tumar-actions");
-      var b = el("button", "tumar-btn", "Renew subscription");
-      b.type = "button";
-      b.addEventListener("click", function () { renew(err); });
-      acts.appendChild(b);
-      var other = el("button", "tumar-link", "Choose another plan");
-      other.type = "button";
-      other.addEventListener("click", function () { clearToken(); showPlans(); });
-      acts.appendChild(other);
-      return render([header("Your " + (a.plan || "") + " subscription has expired", "Renew to unlock again. Your token stays the same."), acts, err]);
+      acts.appendChild(button("Renew subscription", null, function () { renew(err); }));
+      acts.appendChild(button("Choose another plan", "tumar-glass", function () { clearToken(); showPlans(); }));
+      return render([header("Your " + (a.plan ? a.plan + " " : "") + "subscription has expired", "Renew to open the full text again. Your token stays the same."), acts, err]);
     }
     if (a.state === "expired" || a.state === "pending") {
       lock();
       var e2 = el("div", "tumar-err");
       var acts2 = el("div", "tumar-actions");
-      var rb = el("button", "tumar-btn", a.state === "pending" ? "Get a new invoice" : "Renew subscription");
-      rb.type = "button";
-      rb.addEventListener("click", function () { renew(e2); });
-      acts2.appendChild(rb);
-      return render([header(cfg.title, a.state === "pending" ? "Your invoice expired before payment arrived." : "Your subscription has expired."), acts2, e2, tokenForm()]);
+      acts2.appendChild(button(a.state === "pending" ? "Get a new invoice" : "Renew subscription", null, function () { renew(e2); }));
+      return render([header(cfg.title, a.state === "pending" ? "Your invoice expired before the payment arrived." : "Your subscription has expired."), acts2, e2, tokenForm()]);
     }
     clearToken();
     showPlans();
