@@ -80,7 +80,7 @@ def fmt_ts(ts):
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else "-"
 
 
-def show_checkout(co: billing.Checkout):
+def show_checkout(co: billing.Checkout, where: str = "main"):
     c1, c2 = st.columns([1, 2])
     c1.image(qr_png(co.uri), caption="Scan with a Zcash wallet (testnet)")
     c2.metric("To pay", f"{zat_to_zec_str(co.amount_zat)} ZEC", f"≈ {co.price_kzt:,.0f} ₸", delta_color="off")
@@ -89,7 +89,7 @@ def show_checkout(co: billing.Checkout):
                "The price is shown in tenge, the payment settles in ZEC only.")
     c2.code(co.uri, language=None)
     c2.markdown(f"Invoice **{co.invoice_code}** · [Open in wallet]({co.uri})")
-    if IS_MOCK and c2.button("Demo: simulate payment", key=f"sim_{co.invoice_code}"):
+    if IS_MOCK and c2.button("Demo: simulate payment", key=f"sim_{where}_{co.invoice_code}"):
         wallet.simulate_payment(co.amount_zat, billing.memo_for(co.invoice_code))
         sync()
         st.rerun()
@@ -156,12 +156,16 @@ if page == "Customer":
                 st.success(f"{a['plan']}: active, {a['days_left']} days left (until {fmt_ts(a['paid_until'])})")
             elif a["state"] == "grace":
                 st.warning(f"{a['plan']}: payment overdue. Access stays on until {fmt_ts(a['grace_until'])}.")
+            elif a["state"] == "pending":
+                st.info(f"{a['plan']}: waiting for the first payment.")
             else:
                 st.error(f"{a['plan']}: {a['state']}")
-            if a["renew_uri"]:
+            shown = st.session_state.get("checkout")
+            if a["renew_uri"] and not (shown and shown.invoice_code == a["renew_invoice"]):
                 inv = billing.invoice_by_code(conn, a["renew_invoice"])
-                st.info("A payment link for the next period is ready.")
-                show_checkout(billing.checkout_for_invoice(conn, inv))
+                st.info("Payment link for the first period." if a["state"] == "pending"
+                        else "A payment link for the next period is ready.")
+                show_checkout(billing.checkout_for_invoice(conn, inv), where="my")
             c1, c2 = st.columns(2)
             if not a["renew_uri"] and a["state"] != "cancelled" and c1.button("Pay for the next period"):
                 st.session_state.checkout = billing.renew(conn, token, zec_kzt_rate())
