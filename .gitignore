@@ -9,3 +9,5 @@ wallets/
 keys/
 .DS_Store
 *.zip
+.agents/
+.claude/

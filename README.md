@@ -133,8 +133,8 @@ See [SECURITY.md](SECURITY.md) for what is stored, what is deleted and the threa
 ## Disclosure
 
 - Pre-event work: none beyond reading the rules and choosing the idea.
-- AI assistance: code, tests and documentation were drafted with Claude (Anthropic), then reviewed, run and changed by the team.
+- AI assistance: code, tests and documentation were drafted with Claude (Anthropic), then reviewed, run and changed by the author.
 
-## Team
+## Author
 
-<!-- names and roles -->
+Designed and built by **Yernazarov Gafur** ([@aemkls](https://github.com/aemkls)): product idea, backend, payment reconciliation, front end and documentation.
